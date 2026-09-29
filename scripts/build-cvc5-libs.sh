@@ -79,6 +79,20 @@ needs_mpfr() {
 # installed next to each other.
 build_dlls() {
   local extra_flags=("$@")
+  if [ "$(uname -s)" = Darwin ]; then
+    # Apple's linker has no --whole-archive / --soname / $ORIGIN; use
+    # -force_load and let the dylibs resolve sibling symbols at load time.
+    bash scripts/mk_shared_lib.sh dllcadical_impl.so libcadical_impl.a \
+      "${extra_flags[@]}"
+    bash scripts/mk_shared_lib.sh dllpicpoly_impl.so libpicpoly_impl.a \
+      "${extra_flags[@]}"
+    bash scripts/mk_shared_lib.sh dllpicpolyxx_impl.so libpicpolyxx_impl.a \
+      ./dllpicpoly_impl.so "${extra_flags[@]}"
+    bash scripts/mk_shared_lib.sh dllcvc5_impl.so libcvc5_impl.a \
+      ./dllcadical_impl.so ./dllpicpoly_impl.so ./dllpicpolyxx_impl.so \
+      ./libmpfr_impl.a "${extra_flags[@]}"
+    return
+  fi
   local rpath=(-Wl,-rpath,'$ORIGIN')
   "$CXX" -shared -fPIC -Wl,-soname,dllcadical_impl.so "${rpath[@]}" \
     -o dllcadical_impl.so \
@@ -217,9 +231,16 @@ build_vendor() {
   say "building LibPoly from vendor/libpoly"
   (
     cd vendor/libpoly
+    local libpoly_flags=()
+    if [ "$(uname -s)" = Darwin ]; then
+      libpoly_flags=(
+        "-DCMAKE_CXX_FLAGS=-Wno-deprecated-literal-operator -Wno-unknown-warning-option"
+      )
+    fi
     cmake -B build \
       -DCMAKE_BUILD_TYPE="$cmake_type" \
-      -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+      "${libpoly_flags[@]}"
     make -C build -j "$jobs"
   )
   cp vendor/libpoly/build/src/libpicpoly.a libpicpoly_impl.a
