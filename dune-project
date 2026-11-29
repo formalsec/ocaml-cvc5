@@ -20,7 +20,7 @@
   (synopsis "OCaml bindings for the cvc5 SMT solver")
   (description "OCaml bindings for the cvc5 SMT solver")
   (depends
-   (dune :build)
+   dune
    (alcotest :with-test)
    (ocaml (>= 4.12))
    (conf-gcc :build)
