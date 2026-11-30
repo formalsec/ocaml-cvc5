@@ -20,7 +20,10 @@ jobs:
           tag_or_branch="${tag_or_branch#refs/heads/}"
           echo "RELEASE_NAME=ocaml-cvc5-$tag_or_branch" >> "$GITHUB_ENV"
           echo "RELEASE_FILE=ocaml-cvc5-$tag_or_branch.tar.gz" >> "$GITHUB_ENV"
-      
+
+      - name: Fetch pre-built cvc5
+        run: scripts/fetch-cvc5.sh
+
       - name: Create source distribution
         run: |
             rm -rf "/tmp/$RELEASE_NAME"

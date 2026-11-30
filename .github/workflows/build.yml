@@ -37,3 +37,34 @@ jobs:
 
       - name: Test
         run: dune runtest
+
+  prebuilt:
+    strategy:
+      fail-fast: false
+      matrix:
+        ocaml-compiler:
+          - "5.4"
+
+    runs-on: ubuntu-latest
+    container: ghcr.io/formalsec/ocaml-${{ matrix.ocaml-compiler }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        # The pre-built cvc5 makes the vendor/ submodules unnecessary.
+
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y curl unzip
+          opam update
+          opam install -y . --deps-only --with-test
+
+      - name: Fetch pre-built cvc5
+        run: scripts/fetch-cvc5.sh
+
+      - name: Build
+        run: dune build @install
+
+      - name: Test
+        run: dune runtest
