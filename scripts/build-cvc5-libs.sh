@@ -170,6 +170,24 @@ use_prebuilt() {
 # Building the vendored sources
 # --------------------------------------------------------------------------
 
+# SymFPU uses NULL without including <cstddef>. Some libstdc++ versions pull
+# the definition in transitively, others (e.g. GCC 12 on Debian 12) do not,
+# which makes cvc5's SymFPU version probe and the build fail with
+# "'NULL' was not declared in this scope".
+patch_symfpu_headers() {
+  local header
+  for header in \
+    vendor/symfpu/applications/implementations.h \
+    vendor/symfpu/core/add.h \
+    vendor/symfpu/core/convert.h \
+    vendor/symfpu/core/operations.h; do
+    [ -f "$header" ] || continue
+    grep -q '#include <cstddef>' "$header" && continue
+    { printf '#include <cstddef>\n'; cat "$header"; } >"$header.tmp" &&
+      mv "$header.tmp" "$header"
+  done
+}
+
 build_vendor() {
   if [ ! -f vendor/cvc5/CMakeLists.txt ]; then
     die "no pre-built cvc5 in prebuilt/cvc5 and the vendored sources are missing; run scripts/fetch-cvc5.sh or 'git submodule update --init --recursive'"
@@ -207,6 +225,8 @@ build_vendor() {
   cp vendor/libpoly/build/src/libpicpoly.a libpicpoly_impl.a
   cp vendor/libpoly/build/src/libpicpolyxx.a libpicpolyxx_impl.a
   ln -sfn "$build_root/vendor/libpoly/include" "$deps_include/poly"
+
+  patch_symfpu_headers
 
   say "building cvc5 from vendor/cvc5"
   (
