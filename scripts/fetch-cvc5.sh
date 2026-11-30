@@ -61,6 +61,13 @@ arm64 | aarch64) arch="arm64" ;;
 *) die "no pre-built cvc5 for architecture '$(uname -m)'; build cvc5 from the vendored sources instead" ;;
 esac
 
+# The release bundles are built against glibc and cannot be linked on musl
+# systems such as Alpine; there the vendored build is used instead.
+if ! { command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1; } &&
+  ! ldd --version 2>&1 | grep -i 'GNU libc' >/dev/null 2>&1; then
+  die "there is no pre-built cvc5 for this C library (the bundles are glibc builds); cvc5 will be built from the vendored sources"
+fi
+
 asset="cvc5-${os}-${arch}-static.zip"
 
 # SHA-256 of the release assets, as reported by the GitHub API.

@@ -115,6 +115,33 @@ prebuilt_prefix() {
   printf '%s\n' "$dir"
 }
 
+# The release bundles are built against glibc, so they do not link on musl
+# systems (Alpine) or against an older libc. Only use them if a probe program
+# actually links; otherwise the vendored build is used.
+prebuilt_links() {
+  local dir="$1"
+  local sources=(
+    "$dir/lib/libcvc5.a"
+    "$dir/lib/libcadical.a"
+    "$dir/lib/libpicpoly.a"
+    "$dir/lib/libpicpolyxx.a"
+  )
+  cat >"$work/probe.cpp" <<'EOF'
+#include <cvc5/cvc5.h>
+int main()
+{
+  cvc5::TermManager* tm = new cvc5::TermManager();
+  delete tm;
+  return 0;
+}
+EOF
+  if [ -f "$dir/lib/libmpfr.a" ] && needs_mpfr "$dir/lib/libcvc5.a"; then
+    sources+=("$dir/lib/libmpfr.a")
+  fi
+  "$CXX" -std=c++17 -I"$dir/include" "$work/probe.cpp" "${sources[@]}" \
+    -lgmp -pthread -ldl -lm -o "$work/probe" >"$work/prebuilt-link.log" 2>&1
+}
+
 use_prebuilt() {
   local dir="$1" name
   local link_flags=(-lgmp)
@@ -224,8 +251,12 @@ esac
 if [ -n "$os" ] && [ -n "$arch" ]; then
   prebuilt_dir="prebuilt/cvc5-$os-$arch"
   if prefix="$(prebuilt_prefix "$build_root/$prebuilt_dir")"; then
-    use_prebuilt "$prefix"
-    exit 0
+    if prebuilt_links "$prefix"; then
+      use_prebuilt "$prefix"
+      exit 0
+    fi
+    say "ignoring $prebuilt_dir: it is a glibc build and does not link on this system"
+    say "building cvc5 from the vendored sources instead"
   fi
   if [ -f "$build_root/$prebuilt_dir/include/cvc5/cvc5.h" ]; then
     say "ignoring $prebuilt_dir: it does not contain a complete static cvc5 installation"
