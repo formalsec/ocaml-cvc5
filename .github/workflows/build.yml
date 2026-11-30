@@ -61,7 +61,7 @@ jobs:
           opam install -y . --deps-only --with-test
 
       - name: Fetch pre-built cvc5
-        run: scripts/fetch-cvc5.sh
+        run: scripts/fetch-cvc5.sh --all
 
       - name: Build
         run: dune build @install

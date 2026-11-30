@@ -22,7 +22,7 @@ jobs:
           echo "RELEASE_FILE=ocaml-cvc5-$tag_or_branch.tar.gz" >> "$GITHUB_ENV"
 
       - name: Fetch pre-built cvc5
-        run: scripts/fetch-cvc5.sh
+        run: scripts/fetch-cvc5.sh --all
 
       - name: Create source distribution
         run: |
