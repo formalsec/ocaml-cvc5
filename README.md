@@ -72,10 +72,11 @@ dune build              # uses prebuilt/ on Linux, vendor/ elsewhere
 ```
 
 `prebuilt/` is git-ignored, and nothing is downloaded during `dune build`
-itself. The pre-built libraries are only used on Linux (x86_64 or arm64) and
-only when they match the current architecture; elsewhere cvc5 is built from
-source. Use `--force` to refresh the directory when the pinned cvc5 version
-changes.
+itself. The pre-built libraries are only used on Linux (x86_64 or arm64), when
+they match the current architecture and when they actually link on the host:
+the cvc5 release bundles are glibc builds, so on musl systems (e.g. Alpine) or
+against an older libc the vendored build is used automatically. Use `--force`
+to refresh the directory when the pinned cvc5 version changes.
 
 Note that the opam package builds from source: `prebuilt/` is not part of the
 tagged sources that opam-repository uses.
