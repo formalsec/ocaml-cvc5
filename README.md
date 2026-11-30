@@ -58,17 +58,19 @@ dune install
 
 ---
 
-Linux release tarballs ship pre-built cvc5 libraries in `prebuilt/` (for the
-architecture they were built on, e.g. `prebuilt/cvc5-Linux-x86_64`), so a plain
-`dune build` links those instead of compiling cvc5, LibPoly and CaDiCaL, which
-takes several minutes. On every other platform, or when no matching directory
-exists, cvc5 is built from the vendored sources in `vendor/` as usual.
+Linux release tarballs ship pre-built cvc5 libraries for both x86_64 and arm64
+in `prebuilt/` (`prebuilt/cvc5-Linux-x86_64` and `prebuilt/cvc5-Linux-arm64`),
+so a plain `dune build` links those instead of compiling cvc5, LibPoly and
+CaDiCaL, which takes several minutes. On every other platform, or when no
+matching directory exists, cvc5 is built from the vendored sources in
+`vendor/` as usual.
 
 If you are working from a git clone, you can populate `prebuilt/` yourself:
 
 ```sh
-scripts/fetch-cvc5.sh   # downloads and verifies the cvc5 1.4.1 libraries
-dune build              # uses prebuilt/ on Linux, vendor/ elsewhere
+scripts/fetch-cvc5.sh         # the libraries for this machine's architecture
+scripts/fetch-cvc5.sh --all   # both x86_64 and arm64 (as the release tarballs do)
+dune build                    # uses prebuilt/ on Linux, vendor/ elsewhere
 ```
 
 `prebuilt/` is git-ignored, and nothing is downloaded during `dune build`
