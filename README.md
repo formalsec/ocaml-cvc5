@@ -54,6 +54,32 @@ dune runtest
 dune install
 ```
 
+### Faster builds on Linux
+
+---
+
+Linux release tarballs ship pre-built cvc5 libraries in `prebuilt/` (for the
+architecture they were built on, e.g. `prebuilt/cvc5-Linux-x86_64`), so a plain
+`dune build` links those instead of compiling cvc5, LibPoly and CaDiCaL, which
+takes several minutes. On every other platform, or when no matching directory
+exists, cvc5 is built from the vendored sources in `vendor/` as usual.
+
+If you are working from a git clone, you can populate `prebuilt/` yourself:
+
+```sh
+scripts/fetch-cvc5.sh   # downloads and verifies the cvc5 1.4.1 libraries
+dune build              # uses prebuilt/ on Linux, vendor/ elsewhere
+```
+
+`prebuilt/` is git-ignored, and nothing is downloaded during `dune build`
+itself. The pre-built libraries are only used on Linux (x86_64 or arm64) and
+only when they match the current architecture; elsewhere cvc5 is built from
+source. Use `--force` to refresh the directory when the pinned cvc5 version
+changes.
+
+Note that the opam package builds from source: `prebuilt/` is not part of the
+tagged sources that opam-repository uses.
+
 ## Examples
 
 Run examples with:

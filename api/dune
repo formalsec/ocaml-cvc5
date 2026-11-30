@@ -1,3 +1,13 @@
+; The flags computed by scripts/build-cvc5-libs.sh live at the root of the
+; project; copy them here so that dune can include them from this directory.
+(rule
+ (targets cvc5_cxx_flags.sexp cvc5_c_library_flags.sexp)
+ (deps ../cvc5_cxx_flags.sexp ../cvc5_c_library_flags.sexp)
+ (action
+  (progn
+   (copy ../cvc5_cxx_flags.sexp cvc5_cxx_flags.sexp)
+   (copy ../cvc5_c_library_flags.sexp cvc5_c_library_flags.sexp))))
+
 (executable
  (name cvc5_enums)
  (modules cvc5_enums)
@@ -11,7 +21,6 @@
   (language cxx)
   (names build_enums)
   (extra_deps ../vendor/cvc5/include/cvc5/cvc5_export.h)
-  (flags :standard -std=c++17 -I/opt/homebrew/include)
-  (include_dirs ../vendor/cvc5/include))
- (foreign_archives ../cvc5 ../cadical ../picpoly ../picpolyxx)
- (c_library_flags :standard -std=c++17 -L/opt/homebrew/lib -lgmp))
+  (flags :standard -std=c++17 (:include cvc5_cxx_flags.sexp)))
+ (foreign_archives ../cvc5_impl ../cadical_impl ../picpoly_impl ../picpolyxx_impl ../mpfr_impl)
+ (c_library_flags :standard -std=c++17 (:include cvc5_c_library_flags.sexp)))
