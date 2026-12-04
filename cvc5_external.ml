@@ -83,6 +83,9 @@ external mk_bool : term_manager -> bool -> term = "ocaml_cvc5_stub_mk_bool"
 
 external mk_int : term_manager -> int -> term = "ocaml_cvc5_stub_mk_int"
 
+external mk_integer_s : term_manager -> string -> term
+  = "ocaml_cvc5_stub_mk_integer_s"
+
 external mk_real_s : term_manager -> string -> term
   = "ocaml_cvc5_stub_mk_real_s"
 
@@ -163,7 +166,8 @@ external term_get_int64_val : term -> int64 = "ocaml_cvc5_stub_get_int64_value"
 
 external term_is_uint64_val : term -> bool = "ocaml_cvc5_stub_is_uint64_value"
 
-external term_get_uint64_val : term -> int = "ocaml_cvc5_stub_get_uint64_value"
+external term_get_uint64_val : term -> int64
+  = "ocaml_cvc5_stub_get_uint64_value"
 
 external term_is_bv_val : term -> bool = "ocaml_cvc5_stub_is_bv_value"
 
@@ -218,7 +222,7 @@ external mk_function_sort : term_manager -> sort array -> sort -> sort
 external mk_uninterpreted_sort : term_manager -> string -> sort
   = "ocaml_cvc5_stub_mk_uninterpreted_sort"
 
-external sort_get_bv_size : sort -> int32 = "ocaml_cvc5_stub_sort_get_bv_size"
+external sort_get_bv_size : sort -> int = "ocaml_cvc5_stub_sort_get_bv_size"
 
 external sort_is_array : sort -> bool = "ocaml_cvc5_stub_sort_is_array"
 
