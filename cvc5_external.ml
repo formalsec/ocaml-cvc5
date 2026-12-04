@@ -83,6 +83,9 @@ external mk_bool : term_manager -> bool -> term = "ocaml_cvc5_stub_mk_bool"
 
 external mk_int : term_manager -> int -> term = "ocaml_cvc5_stub_mk_int"
 
+external mk_integer_s : term_manager -> string -> term
+  = "ocaml_cvc5_stub_mk_integer_s"
+
 external mk_real_s : term_manager -> string -> term
   = "ocaml_cvc5_stub_mk_real_s"
 
@@ -163,7 +166,8 @@ external term_get_int64_val : term -> int64 = "ocaml_cvc5_stub_get_int64_value"
 
 external term_is_uint64_val : term -> bool = "ocaml_cvc5_stub_is_uint64_value"
 
-external term_get_uint64_val : term -> int = "ocaml_cvc5_stub_get_uint64_value"
+external term_get_uint64_val : term -> int64
+  = "ocaml_cvc5_stub_get_uint64_value"
 
 external term_is_bv_val : term -> bool = "ocaml_cvc5_stub_is_bv_value"
 
@@ -197,8 +201,8 @@ external get_string_sort : term_manager -> sort
 external get_regexp_sort : term_manager -> sort
   = "ocaml_cvc5_stub_get_regexp_sort"
 
-external mk_bitvector_sort : term_manager -> int -> sort
-  = "ocaml_cvc5_stub_mk_bitvector_sort"
+external mk_bitvector_sort : term_manager -> (int[@untagged]) -> sort
+  = "ocaml_cvc5_stub_mk_bitvector_sort" "native_cvc5_stub_mk_bitvector_sort"
 
 external get_rm_sort : term_manager -> sort = "ocaml_cvc5_stub_get_rm_sort"
 
@@ -218,7 +222,7 @@ external mk_function_sort : term_manager -> sort array -> sort -> sort
 external mk_uninterpreted_sort : term_manager -> string -> sort
   = "ocaml_cvc5_stub_mk_uninterpreted_sort"
 
-external sort_get_bv_size : sort -> int32 = "ocaml_cvc5_stub_sort_get_bv_size"
+external sort_get_bv_size : sort -> int = "ocaml_cvc5_stub_sort_get_bv_size"
 
 external sort_is_array : sort -> bool = "ocaml_cvc5_stub_sort_is_array"
 
@@ -264,11 +268,6 @@ external new_solver : term_manager -> solver = "ocaml_cvc5_stub_new_solver"
 external new_term_manager : unit -> term_manager
   = "ocaml_cvc5_stub_new_term_manager"
 
-external delete_term_manager : term_manager -> unit
-  = "ocaml_cvc5_stub_delete_term_manager"
-
-external delete : solver -> unit = "ocaml_cvc5_stub_delete"
-
 external assert_formula : solver -> term -> unit
   = "ocaml_cvc5_stub_assert_formula"
 
@@ -289,12 +288,6 @@ external push : solver -> int -> unit = "ocaml_cvc5_stub_push"
 external pop : solver -> int -> unit = "ocaml_cvc5_stub_pop"
 
 external reset_assertions : solver -> unit = "ocaml_cvc5_stub_reset_assertions"
-
-external delete_term : term -> unit = "ocaml_cvc5_stub_delete_term"
-
-external delete_sort : sort -> unit = "ocaml_cvc5_stub_delete_sort"
-
-external delete_result : result -> unit = "ocaml_cvc5_stub_delete_result"
 
 external solver_get_value : solver -> term -> term
   = "ocaml_cvc5_stub_solver_get_value"
@@ -328,8 +321,6 @@ external op_is_indexed : op -> bool = "ocaml_cvc5_stub_op_is_indexed"
 
 external op_hash : op -> (int[@untagged])
   = "ocaml_cvc5_stub_op_hash" "native_cvc5_stub_op_hash"
-
-external op_delete : op -> unit = "ocaml_cvc5_stub_op_delete"
 
 external solver_declare_fun : solver -> string -> sort array -> sort -> term
   = "ocaml_cvc5_stub_declare_fun"

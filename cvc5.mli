@@ -12,16 +12,10 @@ module TermManager : sig
 
   (** TermManager instance constructor. *)
   val mk_tm : unit -> tm
-
-  (** TermManager instance destructor. *)
-  val delete : tm -> unit
 end
 
 module Sort : sig
   type sort
-
-  (** Sort instance destructor. *)
-  val delete : sort -> unit
 
   (** Comparison for structural equality. *)
   val equal : sort -> sort -> bool
@@ -50,7 +44,7 @@ module Sort : sig
   val mk_bv_sort : TermManager.tm -> int -> sort
 
   (** Get the bit-width of the bit-vector sort. *)
-  val bv_size : sort -> int32
+  val bv_size : sort -> int
 
   (** Get the rounding mode sort. *)
   val mk_rm_sort : TermManager.tm -> sort
@@ -125,9 +119,6 @@ module Op : sig
   (** Get the string representation of the operator. *)
   val to_string : op -> string
 
-  (** Op instance destructor *)
-  val delete : op -> unit
-
   (** Determine if the operator is indexed. *)
   val is_indexed : op -> bool
 
@@ -145,9 +136,6 @@ end
 
 module Term : sig
   type term
-
-  (** Term instance destructor *)
-  val delete : term -> unit
 
   (** Get the id of the term. *)
   val id : term -> int
@@ -179,7 +167,7 @@ module Term : sig
       [(store ... (store ((as const (Array I E)) d) i1 v1) ... in vn)]. The
       result is [([ (in, vn); ...; (i1, v1) ], d)].
 
-      Raises [Invalid_argument] if the term is not of that shape. *)
+      Raises [Error] if the term is not of that shape. *)
   val get_array : term -> (term * term) list * term
 
   (** Get the string representation of the term. *)
@@ -255,12 +243,20 @@ module Term : sig
       Parameters: - The value of the constant *)
   val mk_int : TermManager.tm -> int -> term
 
-  (** Create a String constant from a string which may contain SMT-LIB
+  (** Create an integer constant from its decimal string representation.
+
+      Unlike {!mk_int}, this does not limit the value to the range of an OCaml
+      [int], so it can represent arbitrary-precision SMT integers. *)
+  val mk_int_s : TermManager.tm -> string -> term
+
+  (** Create a String constant from a UTF-8 string, which may contain SMT-LIB
       compatible escape sequences like [\u1234] to encode unicode characters.
 
       Parameters: - The string this constant represents
       - (optional) A boolean that determines whether the escape sequences in the
-        string should be converted to the corresponding unicode character *)
+        string should be converted to the corresponding unicode character.
+
+      {!get_string} returns a UTF-8 string. *)
   val mk_string : TermManager.tm -> ?useEscSequences:bool -> string -> term
 
   (** Create a real constant from a string.
@@ -378,11 +374,21 @@ module Term : sig
   (** Determine if a given term is a floating-point value. *)
   val is_fp : term -> bool
 
-  (** Get the integer value. *)
+  (** Get the integer value as an OCaml [int].
+
+      Raises [Failure] if the value does not fit in an OCaml [int]; use
+      {!get_int_s} for arbitrary-precision integers. *)
   val get_int : term -> int
 
-  (** Get the real value. *)
+  (** Get the exact decimal string representation of an integer value. *)
+  val get_int_s : term -> string
+
+  (** Get the real value as a [float]. This is lossy for rationals that are not
+      exactly representable. *)
   val get_real : term -> float
+
+  (** Get the exact rational representation of a real value, e.g. ["1/2"]. *)
+  val get_real_s : term -> string
 
   (** Get the string value. *)
   val get_string : term -> string
@@ -399,8 +405,11 @@ module Term : sig
   (** Get the uint32 value. *)
   val get_uint32 : term -> int
 
-  (** Get the uint64 value. *)
-  val get_uint64 : term -> int
+  (** Get the uint64 value as an OCaml [int64].
+
+      Values greater than [Int64.max_int] wrap around; use the string
+      representation if that matters. *)
+  val get_uint64 : term -> int64
 
   (** Get the string representation of the bit-vector value.
 
@@ -418,9 +427,6 @@ end
 
 module Result : sig
   type result
-
-  (** Result instance destructor. *)
-  val delete : result -> unit
 
   (** Operator overloading for equality of two results. *)
   val equal : result -> result -> bool
@@ -463,9 +469,6 @@ module Solver : sig
 
   (** Solver instance constructor. *)
   val mk_solver : ?logic:string -> TermManager.tm -> solver
-
-  (** Solver instance destructor. *)
-  val delete : solver -> unit
 
   (** Assert a formula to the solver.
 
