@@ -47,8 +47,4 @@ let () =
 
   (* Obtain the value for term 'x' *)
   let value = Solver.get_value solver x in
-  Printf.printf "Value of x: %s\n" (Term.to_string value);
-
-  (* Delete the TermManager and the Solver *)
-  TermManager.delete tm;
-  Solver.delete solver
+  Printf.printf "Value of x: %s\n" (Term.to_string value)
