@@ -352,6 +352,37 @@ let test_failed_construction () =
   raises_error "get_bv base" (fun () -> Term.get_bv t ((1 lsl 32) + 2));
   force_gc ()
 
+(* A term can outlive the scopes that created it. *)
+let test_scoped_lifetime () =
+  let t =
+    TermManager.with_tm (fun tm ->
+      Solver.with_solver tm (fun solver ->
+        let t = Term.mk_true tm in
+        Solver.assert_formula solver t;
+        ignore (Solver.check_sat solver);
+        t ) )
+  in
+  check string "term survives its scopes" "true" (Term.to_string t);
+  force_gc ()
+
+(* Terms can be used as hash-table keys. *)
+let test_term_table () =
+  let tm = TermManager.mk_tm () in
+  let t = Term.mk_true tm in
+  let table = Term.Table.create 4 in
+  Term.Table.replace table t 1;
+  check (option int) "table lookup" (Some 1) (Term.Table.find_opt table t);
+  check (option int) "equal term lookup" (Some 1)
+    (Term.Table.find_opt table (Term.mk_true tm))
+
+(* Results can be viewed as a plain variant. *)
+let test_result_view () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  match Result.view (Solver.check_sat solver) with
+  | Result.Sat -> ()
+  | Result.Unsat | Result.Unknown -> Alcotest.fail "expected sat"
+
 (* Sorts and ops keep their TermManager alive, like terms do. *)
 let[@inline never] sorts_and_op_without_tm () =
   let tm = TermManager.mk_tm () in
@@ -419,6 +450,7 @@ let () =
         ; test_case "check sat assuming" `Quick test_terms_check_sat_assuming
         ; test_case "constant name clash" `Quick test_const_s_name_clash
         ; test_case "constant sort clash" `Quick test_const_s_same_sort_name
+        ; test_case "term table" `Quick test_term_table
         ] )
     ; ( "val_interp"
       , [ test_case "int" `Quick test_val_interp_int
@@ -451,9 +483,11 @@ let () =
       , [ test_case "Cvc5.Error" `Quick test_error_exception
         ; test_case "failed construction" `Quick test_failed_construction
         ] )
+    ; ("results", [ test_case "view" `Quick test_result_view ])
     ; ( "lifetime"
       , [ test_case "GC stress" `Quick test_gc_stress
         ; test_case "sorts and ops outlive the TermManager" `Quick
             test_sort_op_outlive_tm
+        ; test_case "scoped lifetime" `Quick test_scoped_lifetime
         ] )
     ]
