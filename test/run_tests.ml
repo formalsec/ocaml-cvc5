@@ -307,38 +307,107 @@ let test_embedded_nul () =
   let t = Term.mk_string tm s in
   check string "embedded NUL" s (Term.get_string t)
 
-(* Repeated construction and destruction exercises the TermManager refcount. *)
+(* Build a formula whose TermManager and Solver are unreachable once the
+   function returns, so that only the result keeps them alive. *)
+let[@inline never] formula_without_tm i =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  let int_sort = Sort.mk_int_sort tm in
+  let x = Term.mk_const_s tm int_sort "x" in
+  let t = Term.mk_term tm Kind.Geq [| x; Term.mk_int tm i |] in
+  Solver.assert_formula solver t;
+  ignore (Solver.check_sat solver);
+  t
+
+(* Repeated construction and collection exercises the TermManager refcount:
+   the GC may finalize the TermManager, the Solver and the terms in any
+   order. *)
 let test_gc_stress () =
-  for _ = 1 to 20 do
-    let tm = TermManager.mk_tm () in
-    let solver = Solver.mk_solver tm in
-    let int_sort = Sort.mk_int_sort tm in
-    let x = Term.mk_const_s tm int_sort "x" in
-    let t = Term.mk_term tm Kind.Geq [| x; Term.mk_int tm 0 |] in
-    Solver.assert_formula solver t;
-    ignore (Solver.check_sat solver);
-    (* Delete in a deliberately awkward order. *)
-    TermManager.delete tm;
-    Solver.delete solver;
-    Term.delete t;
-    Term.delete x;
-    Sort.delete int_sort;
+  for i = 1 to 20 do
+    let t = formula_without_tm i in
+    force_gc ();
+    check string "term outlives its TermManager"
+      (Printf.sprintf "(>= x %d)" i)
+      (Term.to_string t);
     force_gc ()
   done
 
-(* Explicit deletes followed by GC must not double-free. *)
-let test_delete_idempotent () =
+let raises_error msg f =
+  is_true msg (match f () with _ -> false | exception Error _ -> true)
+
+(* Invalid arguments and failing cvc5 calls must not leave half-built custom
+   blocks behind: their finalizers would run on garbage during the GC. *)
+let test_failed_construction () =
   let tm = TermManager.mk_tm () in
-  let solver = Solver.mk_solver tm in
-  let t = Term.mk_true tm in
-  let s = Term.sort t in
-  let r = Solver.check_sat solver in
-  Term.delete t;
-  Sort.delete s;
-  Result.delete r;
-  Solver.delete solver;
-  TermManager.delete tm;
+  for _ = 1 to 100 do
+    raises_error "bv width 0" (fun () -> Term.mk_bv tm 0 1L);
+    raises_error "negative bv width" (fun () -> Term.mk_bv_s tm (-1) "1" 2);
+    raises_error "bv base" (fun () -> Term.mk_bv_s tm 8 "1" (-1));
+    raises_error "fp width" (fun () -> Term.mk_fp_pos_inf tm (-1) 24);
+    raises_error "fp width cvc5" (fun () -> Term.mk_fp_pos_inf tm 0 24);
+    raises_error "arity" (fun () -> Term.mk_term tm Kind.Not [||]);
+    raises_error "bv sort" (fun () -> Sort.mk_bv_sort tm 0)
+  done;
+  let t = Term.mk_bv tm 8 255L in
+  raises_error "get_bv base" (fun () -> Term.get_bv t ((1 lsl 32) + 2));
   force_gc ()
+
+(* Sorts and ops keep their TermManager alive, like terms do. *)
+let[@inline never] sorts_and_op_without_tm () =
+  let tm = TermManager.mk_tm () in
+  ( Sort.mk_int_sort tm
+  , Sort.mk_bv_sort tm 8
+  , Op.mk_op tm Kind.Bitvector_extract [| 7; 4 |] )
+
+let check_sort_op_outlive_tm () =
+  let s, bv, op = sorts_and_op_without_tm () in
+  force_gc ();
+  check string "sort" "Int" (Sort.to_string s);
+  check string "bv sort" "(_ BitVec 8)" (Sort.to_string bv);
+  check string "op" "(_ extract 7 4)" (Op.to_string op)
+
+let test_sort_op_outlive_tm () =
+  check_sort_op_outlive_tm ();
+  force_gc ()
+
+(* Distinct sorts that print the same must not share cached constants. *)
+let test_const_s_same_sort_name () =
+  let tm = TermManager.mk_tm () in
+  let u1 = Sort.mk_uninterpreted_sort tm "U" in
+  let u2 = Sort.mk_uninterpreted_sort tm "U" in
+  let x1 = Term.mk_const_s tm u1 "x" in
+  let x2 = Term.mk_const_s tm u2 "x" in
+  is_true "x1 has sort u1" (Sort.equal (Term.sort x1) u1);
+  is_true "x2 has sort u2" (Sort.equal (Term.sort x2) u2);
+  is_true "same sort, same constant" (Term.equal x1 (Term.mk_const_s tm u1 "x"))
+
+(* Escape sequences and non-ASCII UTF-8 can be mixed. *)
+let test_unicode_escapes () =
+  let tm = TermManager.mk_tm () in
+  let t = Term.mk_string tm ~useEscSequences:true "\xc3\xa9\\u{41}" in
+  check string "decoded" "\xc3\xa9A" (Term.get_string t);
+  let t = Term.mk_string tm ~useEscSequences:true "\\u{\xc3\xa9}" in
+  check string "malformed escape kept literally" "\\u{\xc3\xa9}"
+    (Term.get_string t)
+
+(* Invalid or unsupported UTF-8 is rejected. *)
+let test_invalid_utf8 () =
+  let tm = TermManager.mk_tm () in
+  List.iter
+    (fun (msg, s) ->
+      raises_error msg (fun () -> Term.mk_string tm s);
+      raises_error (msg ^ " (escapes)") (fun () ->
+        Term.mk_string tm ~useEscSequences:true s ) )
+    [ ("invalid byte", "\xff")
+    ; ("overlong NUL", "\xc0\x80")
+    ; ("overlong 3-byte", "\xe0\x80\xaf")
+    ; ("surrogate", "\xed\xa0\x80")
+    ; ("beyond cvc5 range", "\xf3\xa0\x80\x81")
+    ; ("truncated", "\xc3")
+    ];
+  let t = Term.mk_string tm "\xf0\xaf\xbf\xbf" in
+  check string "largest supported code point" "\xf0\xaf\xbf\xbf"
+    (Term.get_string t)
 
 let () =
   Alcotest.run "cvc5"
@@ -349,6 +418,7 @@ let () =
         ; test_case "kind" `Quick test_terms_kind
         ; test_case "check sat assuming" `Quick test_terms_check_sat_assuming
         ; test_case "constant name clash" `Quick test_const_s_name_clash
+        ; test_case "constant sort clash" `Quick test_const_s_same_sort_name
         ] )
     ; ( "val_interp"
       , [ test_case "int" `Quick test_val_interp_int
@@ -360,6 +430,8 @@ let () =
         ; test_case "big int" `Quick test_big_int
         ; test_case "unicode string" `Quick test_unicode_string
         ; test_case "embedded NUL" `Quick test_embedded_nul
+        ; test_case "unicode with escapes" `Quick test_unicode_escapes
+        ; test_case "invalid UTF-8" `Quick test_invalid_utf8
         ] )
     ; ("sorts", [ test_case "bit-vector size" `Quick test_bv_size ])
     ; ("fp", [ test_case "floating-point value" `Quick test_get_fp ])
@@ -375,9 +447,13 @@ let () =
         ; test_case "array model" `Quick test_array_model
         ] )
     ; ("reset", [ test_case "solver reset" `Quick test_reset ])
-    ; ("errors", [ test_case "Cvc5.Error" `Quick test_error_exception ])
+    ; ( "errors"
+      , [ test_case "Cvc5.Error" `Quick test_error_exception
+        ; test_case "failed construction" `Quick test_failed_construction
+        ] )
     ; ( "lifetime"
-      , [ test_case "explicit delete" `Quick test_delete_idempotent
-        ; test_case "GC stress" `Quick test_gc_stress
+      , [ test_case "GC stress" `Quick test_gc_stress
+        ; test_case "sorts and ops outlive the TermManager" `Quick
+            test_sort_op_outlive_tm
         ] )
     ]

@@ -12,16 +12,10 @@ module TermManager : sig
 
   (** TermManager instance constructor. *)
   val mk_tm : unit -> tm
-
-  (** TermManager instance destructor. *)
-  val delete : tm -> unit
 end
 
 module Sort : sig
   type sort
-
-  (** Sort instance destructor. *)
-  val delete : sort -> unit
 
   (** Comparison for structural equality. *)
   val equal : sort -> sort -> bool
@@ -125,9 +119,6 @@ module Op : sig
   (** Get the string representation of the operator. *)
   val to_string : op -> string
 
-  (** Op instance destructor *)
-  val delete : op -> unit
-
   (** Determine if the operator is indexed. *)
   val is_indexed : op -> bool
 
@@ -145,9 +136,6 @@ end
 
 module Term : sig
   type term
-
-  (** Term instance destructor *)
-  val delete : term -> unit
 
   (** Get the id of the term. *)
   val id : term -> int
@@ -440,9 +428,6 @@ end
 module Result : sig
   type result
 
-  (** Result instance destructor. *)
-  val delete : result -> unit
-
   (** Operator overloading for equality of two results. *)
   val equal : result -> result -> bool
 
@@ -484,9 +469,6 @@ module Solver : sig
 
   (** Solver instance constructor. *)
   val mk_solver : ?logic:string -> TermManager.tm -> solver
-
-  (** Solver instance destructor. *)
-  val delete : solver -> unit
 
   (** Assert a formula to the solver.
 

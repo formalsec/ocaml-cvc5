@@ -13,16 +13,12 @@ module TermManager = struct
   type tm = Cvc5_external.term_manager
 
   let mk_tm = Cvc5_external.new_term_manager
-
-  let delete = Cvc5_external.delete_term_manager
 end
 
 module Sort = struct
   type sort = Cvc5_external.sort
 
   let equal = Cvc5_external.sort_equal
-
-  let delete = Cvc5_external.delete_sort
 
   let to_string = Cvc5_external.sort_to_string
 
@@ -66,8 +62,6 @@ module Op = struct
 
   let equal = Cvc5_external.op_equal
 
-  let delete = Cvc5_external.op_delete
-
   let to_string = Cvc5_external.op_to_string
 
   let is_indexed = Cvc5_external.op_is_indexed
@@ -85,8 +79,6 @@ module Term = struct
   type term = Cvc5_external.term
 
   let id = Cvc5_external.term_id
-
-  let delete = Cvc5_external.delete_term
 
   let equal = Cvc5_external.term_equal
 
@@ -239,8 +231,6 @@ end
 module Result = struct
   type result = Cvc5_external.result
 
-  let delete = Cvc5_external.delete_result
-
   let equal = Cvc5_external.result_equal
 
   let to_string = Cvc5_external.result_to_string
@@ -282,8 +272,6 @@ module Solver = struct
     | Some logic ->
       Cvc5_external.set_logic slv logic;
       slv
-
-  let delete = Cvc5_external.delete
 
   let assert_formula = Cvc5_external.assert_formula
 

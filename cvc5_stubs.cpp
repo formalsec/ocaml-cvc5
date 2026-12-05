@@ -10,6 +10,7 @@
 #include <caml/callback.h>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <algorithm>
@@ -50,11 +51,15 @@ static std::string ocaml_string(value s)
   return std::string(String_val(s), caml_string_length(s));
 }
 
+/* Argument checks throw C++ exceptions, so that CVC5_TRY_CATCH_END raises
+   Cvc5.Error only after the C++ locals of the stub have been destroyed.
+   They must only be called inside a CVC5_TRY_CATCH block. */
+
 /* Validate an OCaml [int] that is passed to a C++ uint32_t parameter. */
 static uint32_t checked_uint32(intnat n, const char* what)
 {
   if (n < 0 || static_cast<uint64_t>(n) > 0xffffffffu)
-    raise_cvc5_error(what);
+    throw std::invalid_argument(what);
   return static_cast<uint32_t>(n);
 }
 
@@ -62,15 +67,21 @@ static uint32_t checked_uint32(intnat n, const char* what)
 static uint32_t checked_bv_size(intnat n)
 {
   if (n <= 0 || static_cast<uint64_t>(n) > 0xffffffffu)
-    raise_cvc5_error("bit-vector size must be a positive 32-bit integer");
+    throw std::invalid_argument("bit-vector size must be a positive 32-bit integer");
   return static_cast<uint32_t>(n);
 }
 
+/* cvc5 strings only support code points below this bound
+   (cvc5::internal::String::num_codes()). */
+static const uint32_t cvc5_num_codes = 0x30000;
+
 /* Decode UTF-8 into Unicode code points.  OCaml strings are byte strings;
    interpreting them as UTF-8 gives the behaviour users expect for string
-   terms, while ASCII input is unchanged. */
+   terms, while ASCII input is unchanged.  Overlong encodings, surrogates and
+   code points cvc5 cannot represent are rejected. */
 static std::u32string utf8_to_u32(const std::string& s)
 {
+  static const uint32_t min_cp[] = { 0, 0x80, 0x800, 0x10000 };
   std::u32string out;
   size_t i = 0;
   while (i < s.size()) {
@@ -100,9 +111,35 @@ static std::u32string utf8_to_u32(const std::string& s)
         throw std::invalid_argument("Term.mk_string: invalid UTF-8 string");
       cp = (cp << 6) | (cc & 0x3f);
     }
-    if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+    if (cp < min_cp[extra])
+      throw std::invalid_argument("Term.mk_string: overlong UTF-8 encoding");
+    if (cp >= 0xd800 && cp <= 0xdfff)
       throw std::invalid_argument("Term.mk_string: invalid Unicode code point");
+    if (cp >= cvc5_num_codes)
+      throw std::invalid_argument(
+        "Term.mk_string: cvc5 only supports code points below U+30000");
     out.push_back(static_cast<char32_t>(cp));
+  }
+  return out;
+}
+
+/* For [~useEscSequences:true]: decode the UTF-8 input and re-encode every
+   non-ASCII code point as an SMT-LIB \u{...} escape, then let cvc5 process
+   the escapes.  A non-ASCII character can never be part of an escape
+   sequence, and cvc5 keeps malformed escapes literally, so this does not
+   change how the escapes already in the input are read. */
+static std::string utf8_to_escaped_ascii(const std::string& s)
+{
+  std::string out;
+  out.reserve(s.size());
+  char buf[16];
+  for (char32_t cp : utf8_to_u32(s)) {
+    if (cp < 0x80) {
+      out.push_back(static_cast<char>(cp));
+    } else {
+      snprintf(buf, sizeof buf, "\\u{%x}", static_cast<unsigned>(cp));
+      out += buf;
+    }
   }
   return out;
 }
@@ -127,97 +164,64 @@ static void append_utf8(std::string& out, uint32_t cp)
   }
 }
 
-/* Custom blocks whose payload is the C++ object itself need a flag outside
-   the object to make explicit destruction idempotent: the GC finalizer may
-   run after the user has already called [delete]. */
-static value alloc_custom_with_flag(struct custom_operations* ops, size_t size)
+/* Memory is only released by the GC finalizers, so blocks report the memory
+   they keep alive outside the OCaml heap; this makes the GC collect them
+   sooner.  Terms, sorts, ops and results are small handles; a TermManager or
+   a Solver owns far more. */
+static const mlsize_t light_custom_mem = 64;
+static const mlsize_t heavy_custom_mem = 1 << 20;
+
+/* Allocate a custom block and construct its payload from [args].  Callers
+   build the cvc5 object first and pass it in: the payload constructors only
+   copy it and cannot throw, so a failing cvc5 call never leaves behind a
+   half-initialised block whose finalizer would run on garbage. */
+template <typename T, typename... Args>
+static value alloc_payload(struct custom_operations* ops, Args&&... args)
 {
-  value v = caml_alloc_custom(ops, size + 1, 0, 1);
-  *reinterpret_cast<unsigned char*>(static_cast<char*>(Data_custom_val(v)) + size) = 0;
+  value v = caml_alloc_custom_mem(ops, sizeof(T), light_custom_mem);
+  new (Data_custom_val(v)) T(std::forward<Args>(args)...);
   return v;
 }
 
+/* Finalizer for payloads that do not reference a TermManager.  Values are
+   only ever destroyed by the GC, so each finalizer runs exactly once. */
 template <typename T>
-static bool custom_is_deleted(value v)
+static void payload_delete(value v)
 {
-  return *reinterpret_cast<unsigned char*>(static_cast<char*>(Data_custom_val(v))
-                                           + sizeof(T)) != 0;
+  reinterpret_cast<T*>(Data_custom_val(v))->~T();
 }
-
-template <typename T>
-static void mark_custom_deleted(value v)
-{
-  *reinterpret_cast<unsigned char*>(static_cast<char*>(Data_custom_val(v))
-                                    + sizeof(T)) = 1;
-}
-
-extern "C"
-{
-
-struct TermManagerHandle;
-static TermManagerHandle* acquire_tm(TermManagerHandle* handle);
-static void release_tm(TermManagerHandle* handle);
-
-int compare_ptrs(void* pt1, void* pt2) {
-  if (pt1 == pt2) return 0;
-  return std::less<void*>()(pt1, pt2) ? -1 : +1;
-}
-
-/*============================================================================
- *                              Solver
- ============================================================================*/
-
-/* A solver keeps the TermManager that produced it alive, so that terms and
-   sorts derived from the solver remain valid even if the OCaml TermManager
-   value is collected or explicitly deleted first. */
-struct SolverHandle {
-  cvc5::Solver* solver;
-  TermManagerHandle* tm;
-};
-
-#define Solver_handle_val(v) ((SolverHandle*)Data_custom_val(v))
-#define Solver_val(v) (Solver_handle_val(v)->solver)
-#define Solver_tm_val(v) (Solver_handle_val(v)->tm)
-
-static void solver_delete (value vt)
-{
-  SolverHandle* handle = Solver_handle_val(vt);
-  if (handle == nullptr) return;
-  cvc5::Solver* solver = handle->solver;
-  TermManagerHandle* tm = handle->tm;
-  handle->solver = nullptr;
-  handle->tm = nullptr;
-  delete solver;
-  release_tm(tm);
-}
-
-static struct custom_operations solver_operations =
-{
-   "cvc5.solver",
-   &solver_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
 
 /*============================================================================
  *                              Term Manager
  ============================================================================*/
 
+struct ConstKeyHash {
+  size_t operator()(const std::pair<std::string, cvc5::Sort>& k) const
+  {
+    size_t h = std::hash<std::string>{}(k.first);
+    return h ^ (std::hash<cvc5::Sort>{}(k.second) + 0x9e3779b9 + (h << 6) + (h >> 2));
+  }
+};
+
 struct TermManagerHandle {
   cvc5::TermManager* tm;
   std::atomic<unsigned long> rc;
   /* Constants are cached because cvc5 >= 1.4 always returns a fresh term
-     from mkConst, even for the same symbol.  The key contains the sort as
-     well as the name. */
-  std::unordered_map<std::string, std::unique_ptr<cvc5::Term>> const_map;
+     from mkConst, even for the same symbol.  The key is the name and the
+     sort itself: sort names are not unique (e.g. two uninterpreted sorts
+     created with the same name are distinct). */
+  std::unordered_map<std::pair<std::string, cvc5::Sort>, cvc5::Term, ConstKeyHash>
+    const_map;
 };
 
-#define TermManager_val(v) ((*(TermManagerHandle **)Data_custom_val(v))->tm)
 #define TermManager_handle_val(v) (*(TermManagerHandle**)Data_custom_val(v))
+
+static TermManagerHandle* tm_handle(value v)
+{
+  return TermManager_handle_val(v);
+}
+
+#define TermManager_val(v) (tm_handle(v)->tm)
 
 static TermManagerHandle* acquire_tm(TermManagerHandle* handle)
 {
@@ -235,22 +239,21 @@ static void release_tm(TermManagerHandle* handle)
   }
 }
 
-int cvc5_tm_compare(value v1, value v2){
-  cvc5::TermManager* tm1 = TermManager_val(v1);
-  cvc5::TermManager* tm2 = TermManager_val(v2);
-  return compare_ptrs(tm1, tm2);
+static int compare_ptrs(const void* pt1, const void* pt2) {
+  if (pt1 == pt2) return 0;
+  return std::less<const void*>()(pt1, pt2) ? -1 : +1;
 }
 
-intnat cvc5_tm_hash(value v){
-  cvc5::TermManager* tm = TermManager_val(v);
-  return (intnat)tm;
+static int cvc5_tm_compare(value v1, value v2){
+  return compare_ptrs(TermManager_handle_val(v1), TermManager_handle_val(v2));
+}
+
+static intnat cvc5_tm_hash(value v){
+  return (intnat)TermManager_handle_val(v);
 }
 
 static void delete_tm(value v) {
-  TermManagerHandle* handle = TermManager_handle_val(v);
-  if (handle == nullptr) return;
-  TermManager_handle_val(v) = nullptr;
-  release_tm(handle);
+  release_tm(TermManager_handle_val(v));
 }
 
 static struct custom_operations term_manager_operations =
@@ -266,250 +269,137 @@ static struct custom_operations term_manager_operations =
 };
 
 /*============================================================================
- *                              Term
+ *                              Solver
  ============================================================================*/
 
-class Term : public cvc5::Term {
+/* A solver keeps the TermManager that produced it alive, so that terms and
+   sorts derived from the solver remain valid even if the OCaml TermManager
+   value is collected first. */
+struct SolverHandle {
+  cvc5::Solver* solver;
+  TermManagerHandle* tm;
+};
+
+#define Solver_handle_val(v) ((SolverHandle*)Data_custom_val(v))
+#define Solver_val(v) (Solver_handle_val(v)->solver)
+#define Solver_tm_val(v) (Solver_handle_val(v)->tm)
+
+static void solver_delete (value vt)
+{
+  SolverHandle* handle = Solver_handle_val(vt);
+  delete handle->solver;
+  release_tm(handle->tm);
+}
+
+static struct custom_operations solver_operations =
+{
+   "cvc5.solver",
+   &solver_delete,
+   custom_compare_default,
+   custom_hash_default,
+   custom_serialize_default,
+   custom_deserialize_default,
+   custom_compare_ext_default,
+   custom_fixed_length_default
+};
+
+/*============================================================================
+ *                    Term, Sort, Op and Grammar payloads
+ ============================================================================*/
+
+/* Terms, sorts, ops and grammars reference nodes owned by the NodeManager of
+   their TermManager, so each one holds a reference on it.  The reference is
+   dropped by [managed_delete] only after the cvc5 object has been destroyed,
+   so that destroying the manager cannot invalidate a node that is still
+   being released. */
+template <typename T>
+class Managed : public T {
 public:
-  Term(cvc5::Term t, TermManagerHandle* handle)
-      : cvc5::Term(t), manager(acquire_tm(handle)) {}
-  /* The manager is released by term_delete, after the cvc5::Term base has
-     been destroyed, so that destroying the manager cannot invalidate a node
-     that is still being released. */
-  ~Term() {}
-
-  Term(const Term&) = delete;
-  Term& operator=(const Term&) = delete;
-
-  void* operator new(size_t size, struct custom_operations *ops, value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-
-  void operator delete(void* ptr) {}
+  Managed(const T& t, TermManagerHandle* handle)
+      : T(t), manager(acquire_tm(handle)) {}
+  Managed(const Managed&) = delete;
+  Managed& operator=(const Managed&) = delete;
   TermManagerHandle* getManager() const { return manager; }
 private:
   TermManagerHandle* manager;
 };
 
+typedef Managed<cvc5::Term> Term;
+typedef Managed<cvc5::Sort> Sort;
+typedef Managed<cvc5::Op> Op;
+typedef Managed<cvc5::Grammar> Grammar;
+typedef cvc5::Result Result;
+typedef cvc5::SynthResult SynthResult;
+
 #define Term_val(v) ((Term*)Data_custom_val(v))
+#define Sort_val(v) ((Sort*)Data_custom_val(v))
+#define OP_val(v) ((Op*)Data_custom_val(v))
+#define Grammar_val(v) ((Grammar*)Data_custom_val(v))
+#define Result_val(v) ((Result*)Data_custom_val(v))
+#define Synthresult_val(v) ((SynthResult*)Data_custom_val(v))
 
-
-static void term_delete(value v) {
-  Term* term = Term_val(v);
-  if (term == nullptr || custom_is_deleted<Term>(v)) return;
-  mark_custom_deleted<Term>(v);
-  TermManagerHandle* manager = term->getManager();
-  delete term;
+template <typename T>
+static void managed_delete(value v)
+{
+  T* obj = reinterpret_cast<T*>(Data_custom_val(v));
+  TermManagerHandle* manager = obj->getManager();
+  obj->~T();
   release_tm(manager);
 }
 
-static struct custom_operations term_operations =
+#define CVC5_CUSTOM_OPS(ident, name, finalize) \
+  static struct custom_operations ident =      \
+  {                                            \
+    name,                                      \
+    finalize,                                  \
+    custom_compare_default,                    \
+    custom_hash_default,                       \
+    custom_serialize_default,                  \
+    custom_deserialize_default,                \
+    custom_compare_ext_default,                \
+    custom_fixed_length_default                \
+  };
+
+CVC5_CUSTOM_OPS(term_operations, "cvc5.term", &managed_delete<Term>)
+CVC5_CUSTOM_OPS(sort_operations, "cvc5.sort", &managed_delete<Sort>)
+CVC5_CUSTOM_OPS(op_operations, "cvc5.op", &managed_delete<Op>)
+CVC5_CUSTOM_OPS(grammar_operations, "cvc5.grammar", &managed_delete<Grammar>)
+CVC5_CUSTOM_OPS(result_operations, "cvc5.result", &payload_delete<Result>)
+CVC5_CUSTOM_OPS(synthresult_operations, "cvc5.synthresult",
+                &payload_delete<SynthResult>)
+
+static value make_term(const cvc5::Term& t, TermManagerHandle* manager)
 {
-   "cvc5.term",
-   &term_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-/*============================================================================
- *                              Grammar
- ============================================================================*/
-
-class Grammar : public cvc5::Grammar {
-public:
-  Grammar(cvc5::Grammar t) : cvc5::Grammar(t) {}
-
-  ~Grammar() {}
-
-  void * operator new(size_t size,
-        struct custom_operations *ops,
-        value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void *ptr) {}
-};
-
-#define Grammar_val(v) ((Grammar*)Data_custom_val(v))
-
-static void grammar_delete(value v){
-  Grammar* grammar = Grammar_val(v);
-  if (grammar == nullptr || custom_is_deleted<Grammar>(v)) return;
-  mark_custom_deleted<Grammar>(v);
-  delete grammar;
+  return alloc_payload<Term>(&term_operations, t, manager);
 }
 
-static struct custom_operations grammar_operations =
+static value make_sort(const cvc5::Sort& s, TermManagerHandle* manager)
 {
-  "cvc5.grammar",
-  &grammar_delete,
-  custom_compare_default,
-  custom_hash_default,
-  custom_serialize_default,
-  custom_deserialize_default,
-  custom_compare_ext_default,
-  custom_fixed_length_default
-};
-
-
-/*============================================================================
- *                             SynthResult
- ============================================================================*/
-
-class SynthResult : public cvc5::SynthResult {
-public:
-  SynthResult(cvc5::SynthResult t) : cvc5::SynthResult(t) {}
-  ~SynthResult() {}
-
-  void * operator new(size_t size,
-        struct custom_operations *ops,
-        value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void *ptr) {}
-};
-
-#define Synthresult_val(v) ((SynthResult*)Data_custom_val(v))
-
-static void synth_delete(value v) {
-  SynthResult* result = Synthresult_val(v);
-  if (result == nullptr || custom_is_deleted<SynthResult>(v)) return;
-  mark_custom_deleted<SynthResult>(v);
-  delete result;
+  return alloc_payload<Sort>(&sort_operations, s, manager);
 }
 
-static struct custom_operations synthresult_operations =
+static value make_op(const cvc5::Op& o, TermManagerHandle* manager)
 {
-  "cvc5.synthresult",
-  &synth_delete,
-  custom_compare_default,
-  custom_hash_default,
-  custom_serialize_default,
-  custom_deserialize_default,
-  custom_compare_ext_default,
-  custom_fixed_length_default
-};
-
-
-/*============================================================================
- *                              Sort
- ============================================================================*/
-
-class Sort : public cvc5::Sort {
-public:
-  Sort(cvc5::Sort t) : cvc5::Sort(t) { }
-  ~Sort() {}
-  void * operator new(size_t size,
-        struct custom_operations *ops,
-        value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void *ptr) {}
-};
-
-#define Sort_val(v) ((Sort*)Data_custom_val(v))
-
-static void sort_delete(value v){
-  Sort* sort = Sort_val(v);
-  if (sort == nullptr || custom_is_deleted<Sort>(v)) return;
-  mark_custom_deleted<Sort>(v);
-  delete sort;
+  return alloc_payload<Op>(&op_operations, o, manager);
 }
 
-static struct custom_operations sort_operations =
+static value make_grammar(const cvc5::Grammar& g, TermManagerHandle* manager)
 {
-   "cvc5.sort",
-   &sort_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-/*============================================================================
- *                              Result
- ============================================================================*/
-
-class Result : public cvc5::Result {
-public:
-  Result(cvc5::Result t) : cvc5::Result(t) {}
-  ~Result() {}
-  void * operator new(size_t size,
-        struct custom_operations *ops,
-        value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void *ptr) {}
-};
-
-#define Result_val(v) ((Result*)Data_custom_val(v))
-
-static void result_delete(value v){
-  Result* result = Result_val(v);
-  if (result == nullptr || custom_is_deleted<Result>(v)) return;
-  mark_custom_deleted<Result>(v);
-  delete result;
+  return alloc_payload<Grammar>(&grammar_operations, g, manager);
 }
 
-static struct custom_operations result_operations =
+static value make_result(const cvc5::Result& r)
 {
-   "cvc5.result",
-   &result_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-/*============================================================================
- *                              Op
- ============================================================================*/
-
-class Op : public cvc5::Op {
-public:
-  Op(cvc5::Op t) : cvc5::Op(t) {}
-  ~Op() {}
-  void * operator new(size_t size,
-        struct custom_operations *ops,
-        value *custom){
-    *custom = alloc_custom_with_flag(ops, size);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void *ptr) {}
-};
-
-#define OP_val(v) ((Op*)Data_custom_val(v))
-
-static void op_delete(value v){
-  Op* op = OP_val(v);
-  if (op == nullptr || custom_is_deleted<Op>(v)) return;
-  mark_custom_deleted<Op>(v);
-  delete op;
+  return alloc_payload<Result>(&result_operations, r);
 }
 
-static struct custom_operations op_operations =
+static value make_synth_result(const cvc5::SynthResult& r)
 {
-   "cvc5.op",
-   &op_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
+  return alloc_payload<SynthResult>(&synthresult_operations, r);
+}
+
+extern "C"
+{
 
 /*============================================================================
  *                              Stubs
@@ -518,23 +408,15 @@ static struct custom_operations op_operations =
 CAMLprim value ocaml_cvc5_stub_new_solver(value v){
   CAMLparam1(v);
   CAMLlocal1(r);
-  TermManagerHandle* tm = TermManager_handle_val(v);
-  if (tm == nullptr || tm->tm == nullptr)
-    raise_cvc5_error("Solver.mk_solver: TermManager has been deleted");
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* tm = tm_handle(v);
   std::unique_ptr<cvc5::Solver> solver(new cvc5::Solver(*tm->tm));
-  r = caml_alloc_custom(&solver_operations, sizeof(SolverHandle), 0, 1);
+  r = caml_alloc_custom_mem(&solver_operations, sizeof(SolverHandle),
+                            heavy_custom_mem);
   SolverHandle* handle = Solver_handle_val(r);
   handle->solver = solver.release();
   handle->tm = acquire_tm(tm);
   CAMLreturn(r);
-  CVC5_TRY_CATCH_END;
-}
-
-CAMLprim value ocaml_cvc5_stub_delete(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  solver_delete(v);
-  return Val_unit;
   CVC5_TRY_CATCH_END;
 }
 
@@ -544,38 +426,10 @@ CAMLprim value ocaml_cvc5_stub_new_term_manager(){
   CVC5_TRY_CATCH_BEGIN;
   std::unique_ptr<TermManagerHandle> handle(
     new TermManagerHandle { new cvc5::TermManager(), 1 });
-  vt = caml_alloc_custom(&term_manager_operations,
-             sizeof(TermManagerHandle*), 0, 1);
+  vt = caml_alloc_custom_mem(&term_manager_operations,
+             sizeof(TermManagerHandle*), heavy_custom_mem);
   TermManager_handle_val(vt) = handle.release();
   CAMLreturn(vt);
-  CVC5_TRY_CATCH_END;
-}
-
-CAMLprim value ocaml_cvc5_stub_delete_term_manager(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  delete_tm(v);
-  return Val_unit;
-  CVC5_TRY_CATCH_END;
-}
-
-CAMLprim value ocaml_cvc5_stub_delete_term(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  term_delete(v);
-  return Val_unit;
-  CVC5_TRY_CATCH_END;
-}
-
-CAMLprim value ocaml_cvc5_stub_delete_sort(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  sort_delete(v);
-  return Val_unit;
-  CVC5_TRY_CATCH_END;
-}
-
-CAMLprim value ocaml_cvc5_stub_delete_result(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  result_delete(v);
-  return Val_unit;
   CVC5_TRY_CATCH_END;
 }
 
@@ -607,8 +461,7 @@ CAMLprim value ocaml_cvc5_stub_term_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(Term_val(v)->getSort());
+  custom = make_sort(Term_val(v)->getSort(), Term_val(v)->getManager());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -623,7 +476,7 @@ CAMLprim value ocaml_cvc5_stub_term_get_children(value v){
   size_t n = children.size();
   result = caml_alloc(n, 0);
   for (size_t i = 0; i < n; i += 1) {
-    new(&term_operations, &custom) Term(children[i], handle);
+    custom = make_term(children[i], handle);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -644,7 +497,7 @@ CAMLprim value ocaml_cvc5_stub_term_get_const_array_base(value v){
   Term* t = Term_val(v);
   TermManagerHandle* handle = t->getManager();
   cvc5::Term base = t->getConstArrayBase();
-  new(&term_operations, &custom) Term(base, handle);
+  custom = make_term(base, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -652,9 +505,9 @@ CAMLprim value ocaml_cvc5_stub_term_get_const_array_base(value v){
 CAMLprim value ocaml_cvc5_stub_mk_true(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkTrue(), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkTrue(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -662,9 +515,9 @@ CAMLprim value ocaml_cvc5_stub_mk_true(value v){
 CAMLprim value ocaml_cvc5_stub_mk_false(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkFalse(), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFalse(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -672,9 +525,9 @@ CAMLprim value ocaml_cvc5_stub_mk_false(value v){
 CAMLprim value ocaml_cvc5_stub_mk_bool(value v, value b){
   CAMLparam2(v, b);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkBoolean(Bool_val(b)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkBoolean(Bool_val(b)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -682,9 +535,9 @@ CAMLprim value ocaml_cvc5_stub_mk_bool(value v, value b){
 CAMLprim value ocaml_cvc5_stub_mk_int(value v, value i){
   CAMLparam2(v, i);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkInteger(Int_val(i)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkInteger(Int_val(i)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -692,10 +545,9 @@ CAMLprim value ocaml_cvc5_stub_mk_int(value v, value i){
 CAMLprim value ocaml_cvc5_stub_mk_integer_s(value v, value s){
   CAMLparam2(v, s);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkInteger(ocaml_string(s)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkInteger(ocaml_string(s)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -703,9 +555,9 @@ CAMLprim value ocaml_cvc5_stub_mk_integer_s(value v, value s){
 CAMLprim value ocaml_cvc5_stub_mk_real_s(value v, value r){
   CAMLparam2(v, r);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkReal(ocaml_string(r)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkReal(ocaml_string(r)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -713,9 +565,9 @@ CAMLprim value ocaml_cvc5_stub_mk_real_s(value v, value r){
 CAMLprim value native_cvc5_stub_mk_real_i(value v, int64_t i){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkReal(i), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkReal(i), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -727,9 +579,9 @@ CAMLprim value ocaml_cvc5_stub_mk_real_i(value v, value i){
 CAMLprim value native_cvc5_stub_mk_real(value v, int64_t num, int64_t den){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom) Term(handle->tm->mkReal(num, den), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkReal(num, den), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -741,10 +593,9 @@ CAMLprim value ocaml_cvc5_stub_mk_real(value v, value num, value den){
 CAMLprim value native_cvc5_stub_mk_bv(value v, intnat size, int64_t i){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkBitVector(checked_bv_size(size), i), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkBitVector(checked_bv_size(size), i), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -756,10 +607,9 @@ CAMLprim value ocaml_cvc5_stub_mk_bv(value v, value size, value i){
 CAMLprim value native_cvc5_stub_mk_bv_s(value v, intnat size, value s, intnat base){
   CAMLparam2(v, s);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkBitVector(checked_bv_size(size), ocaml_string(s),
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkBitVector(checked_bv_size(size), ocaml_string(s),
                                  checked_uint32(base, "invalid bit-vector base")),
          handle);
   CAMLreturn(custom);
@@ -780,13 +630,13 @@ CAMLprim value ocaml_cvc5_stub_term_to_string(value v){
 CAMLprim value ocaml_cvc5_stub_mk_string(value v, value s, value b){
   CAMLparam3(v, s, b);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::string raw = ocaml_string(s);
   cvc5::Term term = Bool_val(b)
-    ? handle->tm->mkString(raw, true)
+    ? handle->tm->mkString(utf8_to_escaped_ascii(raw), true)
     : handle->tm->mkString(utf8_to_u32(raw));
-  new(&term_operations, &custom) Term(term, handle);
+  custom = make_term(term, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -794,8 +644,8 @@ CAMLprim value ocaml_cvc5_stub_mk_string(value v, value s, value b){
 CAMLprim value ocaml_cvc5_stub_mk_term(value v, value kind, value t){
   CAMLparam3(v, kind, t);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Term> args;
   size_t arity = Wosize_val(t);
   args.reserve(arity);
@@ -803,8 +653,7 @@ CAMLprim value ocaml_cvc5_stub_mk_term(value v, value kind, value t){
   for (size_t i = 0; i < arity; i++)
     args.emplace_back(*Term_val(Field(t, i)));
 
-  new(&term_operations, &custom)
-    Term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
+  custom = make_term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -812,11 +661,10 @@ CAMLprim value ocaml_cvc5_stub_mk_term(value v, value kind, value t){
 CAMLprim value ocaml_cvc5_stub_mk_term_1(value v, value kind, value t){
   CAMLparam3(v, kind, t);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Term> args = {*Term_val(t)};
-  new(&term_operations, &custom)
-    Term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
+  custom = make_term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -824,11 +672,10 @@ CAMLprim value ocaml_cvc5_stub_mk_term_1(value v, value kind, value t){
 CAMLprim value ocaml_cvc5_stub_mk_term_2(value v, value kind, value t1, value t2){
   CAMLparam4(v, kind, t1, t2);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Term> args = {*Term_val(t1), *Term_val(t2)};
-  new(&term_operations, &custom)
-    Term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
+  custom = make_term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -836,11 +683,10 @@ CAMLprim value ocaml_cvc5_stub_mk_term_2(value v, value kind, value t1, value t2
 CAMLprim value ocaml_cvc5_stub_mk_term_3(value v, value kind, value t1, value t2, value t3){
   CAMLparam5(v, kind, t1, t2, t3);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Term> args = {*Term_val(t1), *Term_val(t2), *Term_val(t3)};
-  new(&term_operations, &custom)
-    Term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
+  custom = make_term(handle->tm->mkTerm((cvc5::Kind)Int_val(kind), args), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -848,8 +694,8 @@ CAMLprim value ocaml_cvc5_stub_mk_term_3(value v, value kind, value t1, value t2
 CAMLprim value ocaml_cvc5_stub_mk_term_with_op(value v, value op, value t){
   CAMLparam3(v, op, t);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Term> args;
   size_t arity = Wosize_val(t);
   args.reserve(arity);
@@ -857,8 +703,7 @@ CAMLprim value ocaml_cvc5_stub_mk_term_with_op(value v, value op, value t){
   for (size_t i = 0; i < arity; i++)
     args.emplace_back(*Term_val(Field(t, i)));
 
-  new(&term_operations, &custom)
-    Term(handle->tm->mkTerm(*OP_val(op), args), handle);
+  custom = make_term(handle->tm->mkTerm(*OP_val(op), args), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -875,8 +720,7 @@ CAMLprim value ocaml_cvc5_stub_declare_fun(value slv, value symbol, value sorts,
   for (size_t i = 0; i < arity; i++)
     sort_vec.emplace_back(*Sort_val(Field(sorts, i)));
 
-  new(&term_operations, &custom)
-    Term(solver->declareFun(ocaml_string(symbol), sort_vec, *Sort_val(r)),
+  custom = make_term(solver->declareFun(ocaml_string(symbol), sort_vec, *Sort_val(r)),
          Solver_tm_val(slv));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
@@ -885,11 +729,10 @@ CAMLprim value ocaml_cvc5_stub_declare_fun(value slv, value symbol, value sorts,
 CAMLprim value ocaml_cvc5_stub_mk_var_s(value v, value s, value n){
   CAMLparam3(v, s, n);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   cvc5::Sort sort = *Sort_val(s);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkVar(sort, ocaml_string(n)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkVar(sort, ocaml_string(n)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -897,11 +740,10 @@ CAMLprim value ocaml_cvc5_stub_mk_var_s(value v, value s, value n){
 CAMLprim value ocaml_cvc5_stub_mk_var(value v, value s){
   CAMLparam2(v, s);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   cvc5::Sort sort = *Sort_val(s);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkVar(sort), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkVar(sort), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -919,8 +761,7 @@ ocaml_cvc5_stub_define_fun(value slv, value symbol, value vars, value s, value b
   for (size_t i = 0; i < arity; i++)
     var_vec.emplace_back(*Term_val(Field(vars, i)));
 
-  new(&term_operations, &custom)
-    Term(solver->defineFun(ocaml_string(symbol), var_vec, *Sort_val(s),
+  custom = make_term(solver->defineFun(ocaml_string(symbol), var_vec, *Sort_val(s),
                            *Term_val(body)),
          Solver_tm_val(slv));
   CAMLreturn(custom);
@@ -1014,7 +855,8 @@ CAMLprim value ocaml_cvc5_stub_is_uint64_value(value t){
 CAMLprim value native_cvc5_stub_get_bv_value(value t, intnat base){
   CAMLparam1(t);
   CVC5_TRY_CATCH_BEGIN;
-  std::string text = Term_val(t)->getBitVectorValue(static_cast<uint32_t>(base));
+  std::string text = Term_val(t)->getBitVectorValue(
+    checked_uint32(base, "invalid bit-vector base"));
   CAMLreturn(caml_copy_string(text.c_str()));
   CVC5_TRY_CATCH_END;
 }
@@ -1054,7 +896,7 @@ CAMLprim value ocaml_cvc5_stub_get_fp_value(value t) {
   const auto fp = Term_val(t)->getFloatingPointValue();
   int ebits = std::get<0>(fp);
   int sbits = std::get<1>(fp);
-  new(&term_operations, &term) Term(std::get<2>(fp), handle);
+  term = make_term(std::get<2>(fp), handle);
   custom = caml_alloc_tuple(3);
   Store_field (custom, 0, Val_int(ebits));
   Store_field (custom, 1, Val_int(sbits));
@@ -1079,10 +921,9 @@ CAMLprim value ocaml_cvc5_stub_get_bool_value(value t){
 CAMLprim value ocaml_cvc5_stub_mk_rounding_mode(value v, value rm){
   CAMLparam2(v, rm);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkRoundingMode((cvc5::RoundingMode)Int_val(rm)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkRoundingMode((cvc5::RoundingMode)Int_val(rm)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1091,8 +932,8 @@ CAMLprim value ocaml_cvc5_stub_get_boolean_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getBooleanSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getBooleanSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1101,8 +942,8 @@ CAMLprim value ocaml_cvc5_stub_get_integer_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getIntegerSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getIntegerSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1111,8 +952,8 @@ CAMLprim value ocaml_cvc5_stub_mk_bitvector_sort(value v, value size){
   CAMLparam2(v, size);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkBitVectorSort(Int_val(size)));
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->mkBitVectorSort(Int_val(size)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1121,8 +962,8 @@ CAMLprim value ocaml_cvc5_stub_get_real_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getRealSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getRealSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1131,8 +972,8 @@ CAMLprim value ocaml_cvc5_stub_get_string_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getStringSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getStringSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1141,8 +982,8 @@ CAMLprim value ocaml_cvc5_stub_get_regexp_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getRegExpSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getRegExpSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1151,8 +992,8 @@ CAMLprim value ocaml_cvc5_stub_get_rm_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->getRoundingModeSort());
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->getRoundingModeSort(), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1174,7 +1015,7 @@ CAMLprim value ocaml_cvc5_stub_sort_get_array_index_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom) Sort(Sort_val(v)->getArrayIndexSort());
+  custom = make_sort(Sort_val(v)->getArrayIndexSort(), Sort_val(v)->getManager());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1183,7 +1024,7 @@ CAMLprim value ocaml_cvc5_stub_sort_get_array_element_sort(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom) Sort(Sort_val(v)->getArrayElementSort());
+  custom = make_sort(Sort_val(v)->getArrayElementSort(), Sort_val(v)->getManager());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1192,10 +1033,10 @@ CAMLprim value native_cvc5_stub_mk_fp_sort(value v, intnat exp, intnat sig){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkFloatingPointSort(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->mkFloatingPointSort(
       checked_uint32(exp, "invalid floating-point exponent width"),
-      checked_uint32(sig, "invalid floating-point significand width")));
+      checked_uint32(sig, "invalid floating-point significand width")), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1208,8 +1049,8 @@ CAMLprim value ocaml_cvc5_stub_mk_seq_sort(value v, value sort){
   CAMLparam2(v, sort);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkSequenceSort(*Sort_val(sort)));
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->mkSequenceSort(*Sort_val(sort)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1218,8 +1059,8 @@ CAMLprim value ocaml_cvc5_stub_mk_array_sort(value v, value index, value elem){
   CAMLparam3(v, index, elem);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkArraySort(*Sort_val(index), *Sort_val(elem)));
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->mkArraySort(*Sort_val(index), *Sort_val(elem)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1228,13 +1069,13 @@ CAMLprim value ocaml_cvc5_stub_mk_function_sort(value v, value sorts, value r){
   CAMLparam3(v, sorts, r);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<cvc5::Sort> sort_vec;
   size_t arity = Wosize_val(sorts);
   sort_vec.reserve(arity);
   for (size_t i = 0; i < arity; i++)
     sort_vec.emplace_back(*Sort_val(Field(sorts, i)));
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkFunctionSort(sort_vec, *Sort_val(r)));
+  custom = make_sort(handle->tm->mkFunctionSort(sort_vec, *Sort_val(r)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1243,8 +1084,8 @@ CAMLprim value ocaml_cvc5_stub_mk_uninterpreted_sort(value v, value s){
   CAMLparam2(v, s);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&sort_operations, &custom)
-    Sort(TermManager_val(v)->mkUninterpretedSort(ocaml_string(s)));
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_sort(handle->tm->mkUninterpretedSort(ocaml_string(s)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1259,27 +1100,17 @@ CAMLprim value ocaml_cvc5_stub_sort_to_string(value v){
 CAMLprim value ocaml_cvc5_stub_mk_const_s(value v, value sort, value n) {
   CAMLparam3(v, sort, n);
   CAMLlocal1(custom);
-
-  TermManagerHandle* handle = TermManager_handle_val(v);
-  if (handle == nullptr || handle->tm == nullptr)
-    raise_cvc5_error("Term.mk_const_s: TermManager has been deleted");
-  cvc5::Sort s = *Sort_val(sort);
   CVC5_TRY_CATCH_BEGIN;
-  std::string termName = ocaml_string(n);
+  TermManagerHandle* handle = tm_handle(v);
   /* cvc5 >= 1.4 returns a fresh term from mkConst even for the same symbol,
-     so the bindings keep a cache.  The sort is part of the key: the same
-     name may be used with different sorts. */
-  std::string key = termName;
-  key.push_back('\x1f');
-  key += s.toString();
+     so the bindings keep a cache keyed on the name and the sort. */
+  std::pair<std::string, cvc5::Sort> key(ocaml_string(n), *Sort_val(sort));
   auto it = handle->const_map.find(key);
-  if (it != handle->const_map.end()) {
-    new(&term_operations, &custom) Term(*(it->second), handle);
-    CAMLreturn(custom);
+  if (it == handle->const_map.end()) {
+    cvc5::Term t = handle->tm->mkConst(key.second, key.first);
+    it = handle->const_map.emplace(std::move(key), t).first;
   }
-  auto newTerm = std::make_unique<cvc5::Term>(handle->tm->mkConst(s, termName));
-  auto inserted = handle->const_map.emplace(key, std::move(newTerm)).first;
-  new(&term_operations, &custom) Term(*(inserted->second), handle);
+  custom = make_term(it->second, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1287,11 +1118,10 @@ CAMLprim value ocaml_cvc5_stub_mk_const_s(value v, value sort, value n) {
 CAMLprim value ocaml_cvc5_stub_mk_const(value v, value sort){
   CAMLparam2(v, sort);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   cvc5::Sort s = *Sort_val(sort);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkConst(s), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkConst(s), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1308,8 +1138,7 @@ CAMLprim value ocaml_cvc5_stub_check_sat(value v){
   CAMLlocal1(custom);
   cvc5::Solver* solver = Solver_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&result_operations, &custom)
-    Result(solver->checkSat());
+  custom = make_result(solver->checkSat());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1325,8 +1154,7 @@ CAMLprim value ocaml_cvc5_stub_check_sat_assuming(value v, value t){
   for (size_t i = 0; i < arity; i++)
     assumptions.emplace_back(*Term_val(Field(t, i)));
 
-  new(&result_operations, &custom)
-    Result(Solver_val(v)->checkSatAssuming(assumptions));
+  custom = make_result(Solver_val(v)->checkSatAssuming(assumptions));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1375,8 +1203,7 @@ CAMLprim value ocaml_cvc5_stub_simplify(value v, value t){
   CAMLlocal1(custom);
   TermManagerHandle* handle = Solver_tm_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(Solver_val(v)->simplify(*Term_val(t)), handle);
+  custom = make_term(Solver_val(v)->simplify(*Term_val(t)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1407,8 +1234,7 @@ CAMLprim value ocaml_cvc5_stub_solver_get_value(value v, value t){
   CAMLlocal1(custom);
   TermManagerHandle* handle = Solver_tm_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(Solver_val(v)->getValue(*Term_val(t)), handle);
+  custom = make_term(Solver_val(v)->getValue(*Term_val(t)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1429,7 +1255,7 @@ CAMLprim value ocaml_cvc5_stub_solver_get_values(value v, value ts){
   size_t n = values.size();
   result = caml_alloc(n, 0);
   for (size_t i = 0; i < n; i += 1) {
-    new(&term_operations, &custom) Term(values[i], handle);
+    custom = make_term(values[i], handle);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -1445,7 +1271,7 @@ CAMLprim value ocaml_cvc5_stub_get_model_domain_elements(value v, value s){
   size_t n = elements.size();
   result = caml_alloc(n, 0);
   for (size_t i = 0; i < n; i += 1) {
-    new(&term_operations, &custom) Term(elements[i], handle);
+    custom = make_term(elements[i], handle);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -1461,7 +1287,7 @@ CAMLprim value ocaml_cvc5_stub_get_unsat_core(value v){
   size_t n = core.size();
   result = caml_alloc(n, 0);
   for (size_t i = 0; i < n; i += 1) {
-    new(&term_operations, &custom) Term(core[i], handle);
+    custom = make_term(core[i], handle);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -1471,10 +1297,9 @@ CAMLprim value ocaml_cvc5_stub_get_unsat_core(value v){
 CAMLprim value ocaml_cvc5_stub_mk_fp_from_terms(value v, value sign, value exp, value sig){
   CAMLparam4(v, sign, exp, sig);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPoint(*Term_val(sign), *Term_val(exp), *Term_val(sig)), handle);
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPoint(*Term_val(sign), *Term_val(exp), *Term_val(sig)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1482,10 +1307,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp_from_terms(value v, value sign, value exp, 
 CAMLprim value native_cvc5_stub_mk_fp(value v, intnat exp, intnat sig, value val){
   CAMLparam2(v, val);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPoint(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPoint(
            checked_uint32(exp, "invalid floating-point exponent width"),
            checked_uint32(sig, "invalid floating-point significand width"),
            *Term_val(val)),
@@ -1501,10 +1325,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp(value v, value sign, value exp, value sig){
 CAMLprim value native_cvc5_stub_mk_fp_pos_inf(value v, intnat sign, intnat exp){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPointPosInf(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPointPosInf(
            checked_uint32(sign, "invalid floating-point exponent width"),
            checked_uint32(exp, "invalid floating-point significand width")),
          handle);
@@ -1519,10 +1342,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp_pos_inf(value v, value sign, value exp){
 CAMLprim value native_cvc5_stub_mk_fp_neg_inf(value v, intnat sign, intnat exp){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPointNegInf(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPointNegInf(
            checked_uint32(sign, "invalid floating-point exponent width"),
            checked_uint32(exp, "invalid floating-point significand width")),
          handle);
@@ -1537,10 +1359,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp_neg_inf(value v, value sign, value exp){
 CAMLprim value native_cvc5_stub_mk_fp_nan(value v, intnat sign, intnat exp){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPointNaN(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPointNaN(
            checked_uint32(sign, "invalid floating-point exponent width"),
            checked_uint32(exp, "invalid floating-point significand width")),
          handle);
@@ -1555,10 +1376,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp_nan(value v, value sign, value exp){
 CAMLprim value native_cvc5_stub_mk_fp_pos_zero(value v, intnat sign, intnat exp){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPointPosZero(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPointPosZero(
            checked_uint32(sign, "invalid floating-point exponent width"),
            checked_uint32(exp, "invalid floating-point significand width")),
          handle);
@@ -1573,10 +1393,9 @@ CAMLprim value ocaml_cvc5_stub_mk_fp_pos_zero(value v, value sign, value exp){
 CAMLprim value native_cvc5_stub_mk_fp_neg_zero(value v, intnat sign, intnat exp){
   CAMLparam1(v);
   CAMLlocal1(custom);
-  TermManagerHandle* handle = TermManager_handle_val(v);
   CVC5_TRY_CATCH_BEGIN;
-  new(&term_operations, &custom)
-    Term(handle->tm->mkFloatingPointNegZero(
+  TermManagerHandle* handle = tm_handle(v);
+  custom = make_term(handle->tm->mkFloatingPointNegZero(
            checked_uint32(sign, "invalid floating-point exponent width"),
            checked_uint32(exp, "invalid floating-point significand width")),
          handle);
@@ -1613,6 +1432,7 @@ CAMLprim value ocaml_cvc5_stub_mk_op(value v, value kind, value args){
   CAMLparam3(v, kind, args);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
+  TermManagerHandle* handle = tm_handle(v);
   std::vector<uint32_t> term_vec;
   size_t arity = Wosize_val(args);
   term_vec.reserve(arity);
@@ -1620,8 +1440,7 @@ CAMLprim value ocaml_cvc5_stub_mk_op(value v, value kind, value args){
   for (size_t i = 0; i < arity; i++)
     term_vec.emplace_back(Int_val(Field(args, i)));
 
-  new(&op_operations, &custom)
-    Op(TermManager_val(v)->mkOp((cvc5::Kind)Int_val(kind), term_vec));
+  custom = make_op(handle->tm->mkOp((cvc5::Kind)Int_val(kind), term_vec), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1651,8 +1470,7 @@ CAMLprim value ocaml_cvc5_stub_op_get_index(value v, value i){
   CVC5_TRY_CATCH_BEGIN;
   cvc5::Op op = *OP_val(v);
   size_t index = Int_val(i);
-  new(&term_operations, &custom)
-    Term(op[index], NULL);
+  custom = make_term(op[index], OP_val(v)->getManager());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1667,13 +1485,6 @@ CAMLprim intnat native_cvc5_stub_op_hash(value v){
 
 CAMLprim value ocaml_cvc5_stub_op_hash(value v){
   return Val_long(native_cvc5_stub_op_hash(v));
-}
-
-CAMLprim value ocaml_cvc5_stub_op_delete(value v){
-  CVC5_TRY_CATCH_BEGIN;
-  op_delete(v);
-  return Val_unit;
-  CVC5_TRY_CATCH_END;
 }
 
 CAMLprim value ocaml_cvc5_stub_solver_mk_grammar(value s, value t1, value t2){
@@ -1696,8 +1507,7 @@ CAMLprim value ocaml_cvc5_stub_solver_mk_grammar(value s, value t1, value t2){
     rules_vec.emplace_back(*Term_val(Field(t2, i)));
   }
 
-  new(&grammar_operations, &custom)
-    Grammar(solver->mkGrammar(nonterminal_vec, rules_vec));
+  custom = make_grammar(solver->mkGrammar(nonterminal_vec, rules_vec), Solver_tm_val(s));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1721,7 +1531,7 @@ CAMLprim value ocaml_cvc5_stub_solver_synth_fun_grammar(value s, value tm, value
                                            *(Sort_val(sort)),
                                            *(Grammar_val(gram)));
 
-  new(&term_operations, &custom) Term(fun, handle);
+  custom = make_term(fun, handle);
 
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
@@ -1748,7 +1558,7 @@ CAMLprim value ocaml_cvc5_stub_solver_synth_fun(value s, value tm, value name, v
   cvc5::Term fun = Solver_val(s)->synthFun(ocaml_string(name), inputs,
                                            *(Sort_val(sort)));
 
-  new(&term_operations, &custom) Term(fun, handle);
+  custom = make_term(fun, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1762,7 +1572,7 @@ CAMLprim value ocaml_cvc5_stub_solver_declare_sygus_var(value s, value name, val
   cvc5::Term var = Solver_val(s)->declareSygusVar(ocaml_string(name),
                                                   *(Sort_val(sort)));
 
-  new(&term_operations, &custom) Term(var, handle);
+  custom = make_term(var, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1787,7 +1597,7 @@ CAMLprim value ocaml_cvc5_stub_solver_check_synth(value s) {
   CAMLparam1(s);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&synthresult_operations, &custom) SynthResult(Solver_val(s)->checkSynth());
+  custom = make_synth_result(Solver_val(s)->checkSynth());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -1816,7 +1626,7 @@ CAMLprim value ocaml_cvc5_stub_solver_get_synth_solution(value s, value term) {
   TermManagerHandle* handle = Solver_tm_val(s);
   CVC5_TRY_CATCH_BEGIN;
   cvc5::Term sol = Solver_val(s)->getSynthSolution(*(Term_val(term)));
-  new(&term_operations, &custom) Term(sol, handle);
+  custom = make_term(sol, handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
