@@ -12,11 +12,17 @@ module RoundingMode = Cvc5_enums.RoundingMode
 module TermManager = struct
   type tm = Cvc5_external.term_manager
 
+  type t = tm
+
   let mk_tm = Cvc5_external.new_term_manager
+
+  let with_tm f = f (mk_tm ())
 end
 
 module Sort = struct
   type sort = Cvc5_external.sort
+
+  type t = sort
 
   let equal = Cvc5_external.sort_equal
 
@@ -58,6 +64,8 @@ end
 module Op = struct
   type op = Cvc5_external.op
 
+  type t = op
+
   let mk_op tm kind args = Cvc5_external.mk_op tm (Kind.to_cpp kind) args
 
   let equal = Cvc5_external.op_equal
@@ -78,9 +86,21 @@ end
 module Term = struct
   type term = Cvc5_external.term
 
+  type t = term
+
   let id = Cvc5_external.term_id
 
   let equal = Cvc5_external.term_equal
+
+  let hash t = id t
+
+  module Table = Hashtbl.Make (struct
+    type t = term
+
+    let equal t1 t2 = equal t1 t2
+
+    let hash t = id t
+  end)
 
   let kind t = Kind.of_cpp @@ Cvc5_external.term_kind t
 
@@ -231,6 +251,13 @@ end
 module Result = struct
   type result = Cvc5_external.result
 
+  type t = result
+
+  type sat =
+    | Sat
+    | Unsat
+    | Unknown
+
   let equal = Cvc5_external.result_equal
 
   let to_string = Cvc5_external.result_to_string
@@ -240,16 +267,22 @@ module Result = struct
   let is_unsat = Cvc5_external.result_is_unsat
 
   let is_unknown = Cvc5_external.result_is_unknown
+
+  let view r = if is_sat r then Sat else if is_unsat r then Unsat else Unknown
 end
 
 module Grammar = struct
   type grammar = Cvc5_external.grammar
+
+  type t = grammar
 
   let add_rules = Cvc5_external.grammar_add_rules
 end
 
 module SynthResult = struct
   type synthresult = Cvc5_external.synthresult
+
+  type t = synthresult
 
   let is_null = Cvc5_external.synth_is_null
 
@@ -265,6 +298,8 @@ end
 module Solver = struct
   type solver = Cvc5_external.solver
 
+  type t = solver
+
   let mk_solver ?logic tm =
     let slv = Cvc5_external.new_solver tm in
     match logic with
@@ -272,6 +307,8 @@ module Solver = struct
     | Some logic ->
       Cvc5_external.set_logic slv logic;
       slv
+
+  let with_solver ?logic tm f = f (mk_solver ?logic tm)
 
   let assert_formula = Cvc5_external.assert_formula
 

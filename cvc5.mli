@@ -10,12 +10,19 @@ module RoundingMode = Cvc5_enums.RoundingMode
 module TermManager : sig
   type tm
 
+  type t = tm
+
   (** TermManager instance constructor. *)
   val mk_tm : unit -> tm
+
+  (** Run [f] with a fresh term manager. *)
+  val with_tm : (tm -> 'a) -> 'a
 end
 
 module Sort : sig
   type sort
+
+  type t = sort
 
   (** Comparison for structural equality. *)
   val equal : sort -> sort -> bool
@@ -91,6 +98,8 @@ end
 module Op : sig
   type op
 
+  type t = op
+
   (** Create operator of Kind:
       - [BITVECTOR_EXTRACT]
       - [BITVECTOR_REPEAT]
@@ -137,11 +146,19 @@ end
 module Term : sig
   type term
 
+  type t = term
+
   (** Get the id of the term. *)
   val id : term -> int
 
   (** Syntactic equality operator. *)
   val equal : term -> term -> bool
+
+  (** Hash function for terms. *)
+  val hash : term -> int
+
+  (** Hash table keyed by syntactic term equality. *)
+  module Table : Hashtbl.S with type key = term
 
   (** Get the kind of the term. *)
   val kind : term -> Kind.t
@@ -428,6 +445,13 @@ end
 module Result : sig
   type result
 
+  type t = result
+
+  type sat =
+    | Sat
+    | Unsat
+    | Unknown
+
   (** Operator overloading for equality of two results. *)
   val equal : result -> result -> bool
 
@@ -442,16 +466,23 @@ module Result : sig
 
   (** Determine if the result is UNKNOWN. *)
   val is_unknown : result -> bool
+
+  (** View the result as a plain OCaml variant. *)
+  val view : result -> sat
 end
 
 module Grammar : sig
   type grammar
+
+  type t = grammar
 
   val add_rules : grammar -> Term.term -> Term.term array -> unit
 end
 
 module SynthResult : sig
   type synthresult
+
+  type t = synthresult
 
   val is_null : synthresult -> bool
 
@@ -467,8 +498,13 @@ end
 module Solver : sig
   type solver
 
+  type t = solver
+
   (** Solver instance constructor. *)
   val mk_solver : ?logic:string -> TermManager.tm -> solver
+
+  (** Run [f] with a fresh solver. *)
+  val with_solver : ?logic:string -> TermManager.tm -> (solver -> 'a) -> 'a
 
   (** Assert a formula to the solver.
 
