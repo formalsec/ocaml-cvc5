@@ -7,8 +7,3 @@
  (alias runtest)
  (action
   (run ./run_tests.exe)))
-
-(test
- (name test_api)
- (modules test_api)
- (libraries cvc5))

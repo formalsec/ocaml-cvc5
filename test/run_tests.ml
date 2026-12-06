@@ -440,6 +440,114 @@ let test_invalid_utf8 () =
   check string "largest supported code point" "\xf0\xaf\xbf\xbf"
     (Term.get_string t)
 
+(* Extended API coverage, exercised through the same Alcotest harness. *)
+let test_api_sorts () =
+  let tm = TermManager.mk_tm () in
+  let int_sort = Sort.mk_int_sort tm in
+  let bool_sort = Sort.mk_bool_sort tm in
+  is_true "is int sort" (Sort.is_int int_sort);
+  is_true "is bool sort" (Sort.is_bool bool_sort);
+  is_true "param sort has a representation"
+    (String.length (Sort.to_string (Sort.mk_param_sort tm ~name:"T" ())) > 0)
+
+let test_api_term_introspection () =
+  let tm = TermManager.mk_tm () in
+  let int_sort = Sort.mk_int_sort tm in
+  let x = Term.mk_const_s tm int_sort "x" in
+  let y = Term.mk_const_s tm int_sort "y" in
+  let zero = Term.mk_int tm 0 in
+  let one = Term.mk_int tm 1 in
+  is_true "has symbol" (Term.has_symbol x);
+  check string "symbol" "x" (Term.get_symbol x);
+  let sum = Term.mk_term tm Kind.Add [| x; one |] in
+  check int "num children" 2 (Term.get_num_children sum);
+  is_true "first child" (Term.equal (Term.get_child sum 0) x);
+  let sum' = Term.substitute sum x y in
+  check string "substituted term" "(+ y 1)" (Term.to_string sum');
+  let conj = Term.and_term (Term.eq_term x zero) (Term.eq_term y one) in
+  is_true "has operator" (Term.has_op conj);
+  is_true "operator kind" (Op.kind (Term.get_op conj) = Kind.And)
+
+let test_api_op () =
+  let tm = TermManager.mk_tm () in
+  let extract = Op.mk_op tm Kind.Bitvector_extract [| 7; 0 |] in
+  is_true "is indexed" (Op.is_indexed extract);
+  check int "num indices" 2 (Op.get_num_indices extract);
+  check string "first index" "7" (Term.to_string (Op.get_index extract 0))
+
+let test_api_datatypes () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  let int_sort = Sort.mk_int_sort tm in
+  let nil = DatatypeConstructorDecl.mk tm "nil" in
+  let cons = DatatypeConstructorDecl.mk tm "cons" in
+  DatatypeConstructorDecl.add_selector cons "head" int_sort;
+  DatatypeConstructorDecl.add_selector_self cons "tail";
+  let list_sort = Solver.declare_datatype solver "List" [| nil; cons |] in
+  let dt = Datatype.of_sort list_sort in
+  check string "datatype name" "List" (Datatype.get_name dt);
+  check int "num constructors" 2 (Datatype.get_num_constructors dt);
+  let cons = Datatype.get_constructor dt "cons" in
+  check int "num selectors" 2 (DatatypeConstructor.get_num_selectors cons);
+  check string "selector name" "head"
+    (DatatypeSelector.get_name (DatatypeConstructor.get_selector cons "head"));
+  force_gc ()
+
+let test_api_define_fun_rec () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  let int_sort = Sort.mk_int_sort tm in
+  let x = Term.mk_const_s tm int_sort "x" in
+  let zero = Term.mk_int tm 0 in
+  let pred = Term.mk_term tm Kind.Geq [| x; zero |] in
+  let bx = Term.mk_var_s tm int_sort "bx" in
+  ignore (Solver.define_fun_rec solver "id_rec" [| bx |] int_sort bx);
+  Solver.assert_formula solver pred;
+  let assertions = Solver.get_assertions solver in
+  is_true "assertion is present" (Array.exists (Term.equal pred) assertions);
+  is_true "logic is not set" (not (Solver.is_logic_set solver))
+
+let test_api_option_info () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  let oi = Solver.get_option_info solver "produce-proofs" in
+  is_true "option info has a representation"
+    (String.length (OptionInfo.to_string oi) > 0);
+  is_true "option info is bool" (OptionInfo.is_bool oi);
+  ignore (OptionInfo.bool_value oi);
+  force_gc ()
+
+let test_api_statistics () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  let stats = Solver.get_statistics solver in
+  is_true "statistics has a representation"
+    (String.length (Statistics.to_string stats) > 0);
+  ignore (Statistics.entries stats);
+  force_gc ()
+
+let test_api_unsat_core_proof () =
+  let tm = TermManager.mk_tm () in
+  let solver = Solver.mk_solver tm in
+  Solver.set_option solver "produce-proofs" "true";
+  Solver.set_option solver "produce-unsat-assumptions" "true";
+  Solver.set_option solver "incremental" "true";
+  let int_sort = Sort.mk_int_sort tm in
+  let x = Term.mk_const_s tm int_sort "x" in
+  let zero = Term.mk_int tm 0 in
+  Solver.assert_formula solver (Term.mk_term tm Kind.Geq [| x; zero |]);
+  let assumption = Term.mk_term tm Kind.Lt [| x; zero |] in
+  let res = Solver.check_sat_assuming solver [| assumption |] in
+  is_true "is unsat" (Result.is_unsat res);
+  is_true "result is not null" (not (Result.is_null res));
+  check int "unsat assumptions" 1
+    (Array.length (Solver.get_unsat_assumptions solver));
+  let proofs = Solver.get_proof solver in
+  is_true "proof is non-empty" (Array.length proofs > 0);
+  is_true "proof has a representation"
+    (String.length (Solver.proof_to_string solver proofs.(0)) > 0);
+  force_gc ()
+
 let () =
   Alcotest.run "cvc5"
     [ ("trivial", [ test_case "trivial sat" `Quick test_trivial ])
@@ -484,6 +592,17 @@ let () =
         ; test_case "failed construction" `Quick test_failed_construction
         ] )
     ; ("results", [ test_case "view" `Quick test_result_view ])
+    ; ( "api"
+      , [ test_case "sorts" `Quick test_api_sorts
+        ; test_case "term introspection" `Quick test_api_term_introspection
+        ; test_case "operator" `Quick test_api_op
+        ; test_case "datatypes" `Quick test_api_datatypes
+        ; test_case "recursive definitions" `Quick test_api_define_fun_rec
+        ; test_case "option info" `Quick test_api_option_info
+        ; test_case "statistics" `Quick test_api_statistics
+        ; test_case "unsat assumptions and proofs" `Quick
+            test_api_unsat_core_proof
+        ] )
     ; ( "lifetime"
       , [ test_case "GC stress" `Quick test_gc_stress
         ; test_case "sorts and ops outlive the TermManager" `Quick
