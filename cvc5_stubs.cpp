@@ -21,7 +21,6 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
-#include <unordered_map>
 #include <utility>
 
 #include <cvc5/cvc5.h>
@@ -202,23 +201,9 @@ static void payload_delete(value v)
  *                              Term Manager
  ============================================================================*/
 
-struct ConstKeyHash {
-  size_t operator()(const std::pair<std::string, cvc5::Sort>& k) const
-  {
-    size_t h = std::hash<std::string>{}(k.first);
-    return h ^ (std::hash<cvc5::Sort>{}(k.second) + 0x9e3779b9 + (h << 6) + (h >> 2));
-  }
-};
-
 struct TermManagerHandle {
   cvc5::TermManager* tm;
   std::atomic<unsigned long> rc;
-  /* Constants are cached because cvc5 >= 1.4 always returns a fresh term
-     from mkConst, even for the same symbol.  The key is the name and the
-     sort itself: sort names are not unique (e.g. two uninterpreted sorts
-     created with the same name are distinct). */
-  std::unordered_map<std::pair<std::string, cvc5::Sort>, cvc5::Term, ConstKeyHash>
-    const_map;
 };
 
 #define TermManager_handle_val(v) (*(TermManagerHandle**)Data_custom_val(v))
@@ -240,7 +225,6 @@ static void release_tm(TermManagerHandle* handle)
 {
   if (handle == nullptr) return;
   if (handle->rc.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-    handle->const_map.clear();
     delete handle->tm;
     delete handle;
   }
@@ -1276,15 +1260,8 @@ CAMLprim value ocaml_cvc5_stub_mk_const_s(value v, value sort, value n) {
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
   TermManagerHandle* handle = tm_handle(v);
-  /* cvc5 >= 1.4 returns a fresh term from mkConst even for the same symbol,
-     so the bindings keep a cache keyed on the name and the sort. */
-  std::pair<std::string, cvc5::Sort> key(ocaml_string(n), *Sort_val(sort));
-  auto it = handle->const_map.find(key);
-  if (it == handle->const_map.end()) {
-    cvc5::Term t = handle->tm->mkConst(key.second, key.first);
-    it = handle->const_map.emplace(std::move(key), t).first;
-  }
-  custom = make_term(it->second, handle);
+  custom = make_term(
+    handle->tm->mkConst(*Sort_val(sort), ocaml_string(n)), handle);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
