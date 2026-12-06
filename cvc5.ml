@@ -454,6 +454,8 @@ end
 module DatatypeConstructorDecl = struct
   type datatype_constructor_decl = Cvc5_external.datatype_constructor_decl
 
+  type t = datatype_constructor_decl
+
   let mk = Cvc5_external.tm_mk_datatype_constructor_decl
 
   let equal = Cvc5_external.datatype_constructor_decl_equal
@@ -473,6 +475,8 @@ end
 
 module DatatypeDecl = struct
   type datatype_decl = Cvc5_external.datatype_decl
+
+  type t = datatype_decl
 
   let mk ?params ?(isCoDatatype = false) tm name =
     match params with
@@ -500,6 +504,8 @@ end
 module DatatypeSelector = struct
   type datatype_selector = Cvc5_external.datatype_selector
 
+  type t = datatype_selector
+
   let equal = Cvc5_external.datatype_selector_equal
 
   let get_name = Cvc5_external.datatype_selector_get_name
@@ -517,6 +523,8 @@ end
 
 module DatatypeConstructor = struct
   type datatype_constructor = Cvc5_external.datatype_constructor
+
+  type t = datatype_constructor
 
   let equal = Cvc5_external.datatype_constructor_equal
 
@@ -542,6 +550,8 @@ end
 
 module Datatype = struct
   type datatype = Cvc5_external.datatype
+
+  type t = datatype
 
   let of_sort = Cvc5_external.sort_get_datatype
 
@@ -579,6 +589,8 @@ end
 module Proof = struct
   type proof = Cvc5_external.proof
 
+  type t = proof
+
   let equal = Cvc5_external.proof_equal
 
   let is_null = Cvc5_external.proof_is_null
@@ -592,6 +604,8 @@ end
 
 module OptionInfo = struct
   type option_info = Cvc5_external.option_info
+
+  type t = option_info
 
   let to_string = Cvc5_external.option_info_to_string
 
@@ -632,6 +646,8 @@ end
 module Stat = struct
   type stat = Cvc5_external.stat
 
+  type t = stat
+
   let to_string = Cvc5_external.stat_to_string
 
   let is_internal = Cvc5_external.stat_is_internal
@@ -658,9 +674,9 @@ end
 module Statistics = struct
   type statistics = Cvc5_external.statistics
 
-  let of_term_manager = Cvc5_external.tm_get_statistics
+  type t = statistics
 
-  let of_solver = Cvc5_external.solver_get_statistics
+  let of_term_manager = Cvc5_external.tm_get_statistics
 
   let to_string = Cvc5_external.statistics_to_string
 
@@ -839,5 +855,5 @@ module Solver = struct
         (FindSynthTarget.to_cpp target)
         g
 
-  let get_statistics = Statistics.of_solver
+  let get_statistics = Cvc5_external.solver_get_statistics
 end
