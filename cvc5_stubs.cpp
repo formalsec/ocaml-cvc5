@@ -408,258 +408,115 @@ extern "C"
 {
 
 /*============================================================================
- *                              Datatypes
+ *                Datatype / Proof / Options / Stats payloads
  ============================================================================*/
 
-class DatatypeConstructorDecl : public cvc5::DatatypeConstructorDecl {
-public:
-  DatatypeConstructorDecl(cvc5::DatatypeConstructorDecl t)
-      : cvc5::DatatypeConstructorDecl(t) {}
-  ~DatatypeConstructorDecl() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
+/* These cvc5 values are self-contained: datatype and proof handles keep the
+   NodeManager alive through their own shared_ptr, and statistics/option
+   information copy their data.  They can therefore be stored directly in a
+   custom block like Result, with the GC finalizer doing the cleanup. */
+
+typedef cvc5::DatatypeConstructorDecl DatatypeConstructorDecl;
+typedef cvc5::DatatypeDecl DatatypeDecl;
+typedef cvc5::DatatypeSelector DatatypeSelector;
+typedef cvc5::DatatypeConstructor DatatypeConstructor;
+typedef cvc5::Datatype Datatype;
+typedef cvc5::Proof Proof;
+
+/* [cvc5::OptionInfo] has a move-assignment operator but no move constructor,
+   so it cannot be constructed in place from a returned value.  Keep it in a
+   default-constructed payload and move-assign into it. */
+struct OptionInfoHandle {
+  cvc5::OptionInfo info;
 };
 
-#define DatatypeConstructorDecl_val(v) ((DatatypeConstructorDecl*)Data_custom_val(v))
+typedef cvc5::Stat Stat;
+typedef cvc5::Statistics Statistics;
 
-static void datatype_constructor_decl_delete(value v) {
-  delete DatatypeConstructorDecl_val(v);
-}
-
-static struct custom_operations datatype_constructor_decl_operations =
-{
-   "https://cvc5.github.io/",
-   &datatype_constructor_decl_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class DatatypeDecl : public cvc5::DatatypeDecl {
-public:
-  DatatypeDecl(cvc5::DatatypeDecl t) : cvc5::DatatypeDecl(t) {}
-  ~DatatypeDecl() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
+#define DatatypeConstructorDecl_val(v) \
+  ((DatatypeConstructorDecl*)Data_custom_val(v))
 #define DatatypeDecl_val(v) ((DatatypeDecl*)Data_custom_val(v))
-
-static void datatype_decl_delete(value v) { delete DatatypeDecl_val(v); }
-
-static struct custom_operations datatype_decl_operations =
-{
-   "https://cvc5.github.io/",
-   &datatype_decl_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class DatatypeSelector : public cvc5::DatatypeSelector {
-public:
-  DatatypeSelector(cvc5::DatatypeSelector t) : cvc5::DatatypeSelector(t) {}
-  ~DatatypeSelector() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
 #define DatatypeSelector_val(v) ((DatatypeSelector*)Data_custom_val(v))
-
-static void datatype_selector_delete(value v) { delete DatatypeSelector_val(v); }
-
-static struct custom_operations datatype_selector_operations =
-{
-   "https://cvc5.github.io/",
-   &datatype_selector_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class DatatypeConstructor : public cvc5::DatatypeConstructor {
-public:
-  DatatypeConstructor(cvc5::DatatypeConstructor t)
-      : cvc5::DatatypeConstructor(t) {}
-  ~DatatypeConstructor() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
 #define DatatypeConstructor_val(v) ((DatatypeConstructor*)Data_custom_val(v))
-
-static void datatype_constructor_delete(value v) {
-  delete DatatypeConstructor_val(v);
-}
-
-static struct custom_operations datatype_constructor_operations =
-{
-   "https://cvc5.github.io/",
-   &datatype_constructor_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class Datatype : public cvc5::Datatype {
-public:
-  Datatype(cvc5::Datatype t) : cvc5::Datatype(t) {}
-  ~Datatype() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
 #define Datatype_val(v) ((Datatype*)Data_custom_val(v))
-
-static void datatype_delete(value v) { delete Datatype_val(v); }
-
-static struct custom_operations datatype_operations =
-{
-   "https://cvc5.github.io/",
-   &datatype_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-/*============================================================================
- *                              Proof / Options / Stats
- ============================================================================*/
-
-class Proof : public cvc5::Proof {
-public:
-  Proof(cvc5::Proof t) : cvc5::Proof(t) {}
-  ~Proof() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
 #define Proof_val(v) ((Proof*)Data_custom_val(v))
-
-static void proof_delete(value v) { delete Proof_val(v); }
-
-static struct custom_operations proof_operations =
-{
-   "https://cvc5.github.io/",
-   &proof_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-struct OptionInfo {
-  cvc5::OptionInfo* info;
-};
-
-#define OptionInfo_val(v) (((OptionInfo*)Data_custom_val(v))->info)
-
-static void option_info_delete(value v) {
-  cvc5::OptionInfo* info = OptionInfo_val(v);
-  ((OptionInfo*)Data_custom_val(v))->info = nullptr;
-  delete info;
-}
-
-static struct custom_operations option_info_operations =
-{
-   "https://cvc5.github.io/",
-   &option_info_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class Stat : public cvc5::Stat {
-public:
-  Stat(cvc5::Stat t) : cvc5::Stat(t) {}
-  ~Stat() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
+#define OptionInfo_val(v) \
+  (&((OptionInfoHandle*)Data_custom_val(v))->info)
 #define Stat_val(v) ((Stat*)Data_custom_val(v))
-
-static void stat_delete(value v) { delete Stat_val(v); }
-
-static struct custom_operations stat_operations =
-{
-   "https://cvc5.github.io/",
-   &stat_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
-
-class Statistics : public cvc5::Statistics {
-public:
-  Statistics(cvc5::Statistics t) : cvc5::Statistics(t) {}
-  ~Statistics() {}
-  void* operator new(size_t size, struct custom_operations* ops, value* custom) {
-    *custom = caml_alloc_custom(ops, size, 0, 1);
-    return Data_custom_val(*custom);
-  }
-  void operator delete(void* ptr) {}
-};
-
 #define Statistics_val(v) ((Statistics*)Data_custom_val(v))
 
-static void statistics_delete(value v) { delete Statistics_val(v); }
+CVC5_CUSTOM_OPS(datatype_constructor_decl_operations,
+                "cvc5.datatype_constructor_decl",
+                &payload_delete<DatatypeConstructorDecl>)
+CVC5_CUSTOM_OPS(datatype_decl_operations,
+                "cvc5.datatype_decl",
+                &payload_delete<DatatypeDecl>)
+CVC5_CUSTOM_OPS(datatype_selector_operations,
+                "cvc5.datatype_selector",
+                &payload_delete<DatatypeSelector>)
+CVC5_CUSTOM_OPS(datatype_constructor_operations,
+                "cvc5.datatype_constructor",
+                &payload_delete<DatatypeConstructor>)
+CVC5_CUSTOM_OPS(datatype_operations,
+                "cvc5.datatype",
+                &payload_delete<Datatype>)
+CVC5_CUSTOM_OPS(proof_operations, "cvc5.proof", &payload_delete<Proof>)
+CVC5_CUSTOM_OPS(option_info_operations,
+                "cvc5.option_info",
+                &payload_delete<OptionInfoHandle>)
+CVC5_CUSTOM_OPS(stat_operations, "cvc5.stat", &payload_delete<Stat>)
+CVC5_CUSTOM_OPS(statistics_operations,
+                "cvc5.statistics",
+                &payload_delete<Statistics>)
 
-static struct custom_operations statistics_operations =
+static value make_datatype_constructor_decl(
+    const cvc5::DatatypeConstructorDecl& x)
 {
-   "https://cvc5.github.io/",
-   &statistics_delete,
-   custom_compare_default,
-   custom_hash_default,
-   custom_serialize_default,
-   custom_deserialize_default,
-   custom_compare_ext_default,
-   custom_fixed_length_default
-};
+  return alloc_payload<DatatypeConstructorDecl>(
+      &datatype_constructor_decl_operations, x);
+}
+
+static value make_datatype_decl(const cvc5::DatatypeDecl& x)
+{
+  return alloc_payload<DatatypeDecl>(&datatype_decl_operations, x);
+}
+
+static value make_datatype_selector(const cvc5::DatatypeSelector& x)
+{
+  return alloc_payload<DatatypeSelector>(&datatype_selector_operations, x);
+}
+
+static value make_datatype_constructor(const cvc5::DatatypeConstructor& x)
+{
+  return alloc_payload<DatatypeConstructor>(&datatype_constructor_operations, x);
+}
+
+static value make_datatype(const cvc5::Datatype& x)
+{
+  return alloc_payload<Datatype>(&datatype_operations, x);
+}
+
+static value make_proof(const cvc5::Proof& x)
+{
+  return alloc_payload<Proof>(&proof_operations, x);
+}
+
+static value make_option_info(cvc5::OptionInfo&& x)
+{
+  value v = alloc_payload<OptionInfoHandle>(&option_info_operations);
+  reinterpret_cast<OptionInfoHandle*>(Data_custom_val(v))->info = std::move(x);
+  return v;
+}
+
+static value make_stat(const cvc5::Stat& x)
+{
+  return alloc_payload<Stat>(&stat_operations, x);
+}
+
+static value make_statistics(const cvc5::Statistics& x)
+{
+  return alloc_payload<Statistics>(&statistics_operations, x);
+}
 
 /*============================================================================
  *                              Stubs
@@ -1998,7 +1855,7 @@ CAMLprim value ocaml_cvc5_stub_tm_get_statistics(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&statistics_operations, &custom) Statistics(TermManager_val(v)->getStatistics());
+  custom = make_statistics(TermManager_val(v)->getStatistics());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2145,8 +2002,7 @@ CAMLprim value ocaml_cvc5_stub_mk_datatype_constructor_decl(value tm, value name
   CAMLparam2(tm, name);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_constructor_decl_operations, &custom)
-    DatatypeConstructorDecl(TermManager_val(tm)->mkDatatypeConstructorDecl(String_val(name)));
+  custom = make_datatype_constructor_decl(TermManager_val(tm)->mkDatatypeConstructorDecl(String_val(name)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2155,8 +2011,7 @@ CAMLprim value ocaml_cvc5_stub_mk_datatype_decl(value tm, value name, value is_c
   CAMLparam3(tm, name, is_codt);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_decl_operations, &custom)
-    DatatypeDecl(TermManager_val(tm)->mkDatatypeDecl(String_val(name), Bool_val(is_codt)));
+  custom = make_datatype_decl(TermManager_val(tm)->mkDatatypeDecl(String_val(name), Bool_val(is_codt)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2171,8 +2026,7 @@ CAMLprim value ocaml_cvc5_stub_mk_datatype_decl_with_params(value tm, value name
   for (size_t i = 0; i < arity; ++i) {
     sort_vec.emplace_back(*Sort_val(Field(params, i)));
   }
-  new(&datatype_decl_operations, &custom)
-    DatatypeDecl(TermManager_val(tm)->mkDatatypeDecl(String_val(name), sort_vec, Bool_val(is_codt)));
+  custom = make_datatype_decl(TermManager_val(tm)->mkDatatypeDecl(String_val(name), sort_vec, Bool_val(is_codt)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2217,7 +2071,7 @@ CAMLprim value ocaml_cvc5_stub_sort_get_datatype(value v){
   CAMLparam1(v);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_operations, &custom) Datatype(Sort_val(v)->getDatatype());
+  custom = make_datatype(Sort_val(v)->getDatatype());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2588,8 +2442,7 @@ CAMLprim value ocaml_cvc5_stub_datatype_constructor_get_selector_at(value v, val
   CAMLparam2(v, i);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_selector_operations, &custom)
-    DatatypeSelector((*DatatypeConstructor_val(v))[Int_val(i)]);
+  custom = make_datatype_selector((*DatatypeConstructor_val(v))[Int_val(i)]);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2598,8 +2451,7 @@ CAMLprim value ocaml_cvc5_stub_datatype_constructor_get_selector(value v, value 
   CAMLparam2(v, name);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_selector_operations, &custom)
-    DatatypeSelector(DatatypeConstructor_val(v)->getSelector(String_val(name)));
+  custom = make_datatype_selector(DatatypeConstructor_val(v)->getSelector(String_val(name)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2625,8 +2477,7 @@ CAMLprim value ocaml_cvc5_stub_datatype_get_constructor_at(value v, value i){
   CAMLparam2(v, i);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_constructor_operations, &custom)
-    DatatypeConstructor((*Datatype_val(v))[Int_val(i)]);
+  custom = make_datatype_constructor((*Datatype_val(v))[Int_val(i)]);
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2635,8 +2486,7 @@ CAMLprim value ocaml_cvc5_stub_datatype_get_constructor(value v, value name){
   CAMLparam2(v, name);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_constructor_operations, &custom)
-    DatatypeConstructor(Datatype_val(v)->getConstructor(String_val(name)));
+  custom = make_datatype_constructor(Datatype_val(v)->getConstructor(String_val(name)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2645,8 +2495,7 @@ CAMLprim value ocaml_cvc5_stub_datatype_get_selector(value v, value name){
   CAMLparam2(v, name);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&datatype_selector_operations, &custom)
-    DatatypeSelector(Datatype_val(v)->getSelector(String_val(name)));
+  custom = make_datatype_selector(Datatype_val(v)->getSelector(String_val(name)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2863,8 +2712,7 @@ CAMLprim value ocaml_cvc5_stub_get_option_info(value slv, value opt){
   CAMLparam2(slv, opt);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  custom = caml_alloc_custom(&option_info_operations, sizeof(OptionInfo), 0, 1);
-  OptionInfo_val(custom) = new cvc5::OptionInfo(Solver_val(slv)->getOptionInfo(String_val(opt)));
+  custom = make_option_info(Solver_val(slv)->getOptionInfo(String_val(opt)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -2972,7 +2820,7 @@ CAMLprim value ocaml_cvc5_stub_get_proof(value slv, value component){
   result = caml_alloc(n, 0);
   for (size_t i = 0; i < n; ++i) {
     value custom = Val_unit;
-    new(&proof_operations, &custom) Proof(proofs[i]);
+    custom = make_proof(proofs[i]);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -3171,7 +3019,7 @@ CAMLprim value ocaml_cvc5_stub_solver_get_statistics(value slv){
   CAMLparam1(slv);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&statistics_operations, &custom) Statistics(Solver_val(slv)->getStatistics());
+  custom = make_statistics(Solver_val(slv)->getStatistics());
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -3291,7 +3139,7 @@ CAMLprim value ocaml_cvc5_stub_proof_get_children(value v){
   result = caml_alloc(children.size(), 0);
   for (size_t i = 0; i < children.size(); ++i) {
     value custom = Val_unit;
-    new(&proof_operations, &custom) Proof(children[i]);
+    custom = make_proof(children[i]);
     Store_field(result, i, custom);
   }
   CAMLreturn(result);
@@ -3462,7 +3310,7 @@ CAMLprim value ocaml_cvc5_stub_statistics_get(value v, value name){
   CAMLparam2(v, name);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  new(&stat_operations, &custom) Stat(Statistics_val(v)->get(String_val(name)));
+  custom = make_stat(Statistics_val(v)->get(String_val(name)));
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
@@ -3478,7 +3326,7 @@ CAMLprim value ocaml_cvc5_stub_statistics_entries(value v){
   result = caml_alloc(entries.size(), 0);
   for (size_t i = 0; i < entries.size(); ++i) {
     value stat_custom = Val_unit;
-    new(&stat_operations, &stat_custom) Stat(entries[i].second);
+    stat_custom = make_stat(entries[i].second);
     pair = caml_alloc_tuple(2);
     Store_field(pair, 0, caml_copy_string(entries[i].first.c_str()));
     Store_field(pair, 1, stat_custom);
