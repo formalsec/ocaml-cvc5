@@ -6,6 +6,16 @@ exception Error of string
 
 module Kind = Cvc5_enums.Kind
 module RoundingMode = Cvc5_enums.RoundingMode
+module UnknownExplanation = Cvc5_enums.UnknownExplanation
+module BlockModelsMode = Cvc5_enums.BlockModelsMode
+module LearnedLitType = Cvc5_enums.LearnedLitType
+module ProofComponent = Cvc5_enums.ProofComponent
+module ProofFormat = Cvc5_enums.ProofFormat
+module FindSynthTarget = Cvc5_enums.FindSynthTarget
+module OptionCategory = Cvc5_enums.OptionCategory
+module InputLanguage = Cvc5_enums.InputLanguage
+module SkolemId = Cvc5_enums.SkolemId
+module SortKind = Cvc5_enums.SortKind
 
 module TermManager : sig
   type tm
@@ -19,7 +29,7 @@ module TermManager : sig
   val with_tm : (tm -> 'a) -> 'a
 end
 
-module Sort : sig
+module rec Sort : sig
   type sort
 
   type t = sort
@@ -79,6 +89,139 @@ module Sort : sig
       - The array element sort. *)
   val mk_array_sort : TermManager.tm -> sort -> sort -> sort
 
+  (** Create a parameter sort.
+
+      Parameters: - The name of the sort. *)
+  val mk_param_sort : TermManager.tm -> ?name:string -> unit -> sort
+
+  (** Create an unresolved datatype sort.
+
+      This is for creating yet unresolved sort placeholders for mutually
+      recursive parametric datatypes.
+      Parameters: - The symbol of the sort
+      - The number of sort parameters of the sort *)
+  val mk_unresolved_datatype_sort : TermManager.tm -> string -> int -> sort
+
+  (** Create a finite-field sort from a given string of base n
+
+      Parameters: - The modulus of the field. Must be prime.
+      - The base of the string representation of size. *)
+  val mk_finite_field_sort : TermManager.tm -> string -> int -> sort
+
+  (** Create a datatype sort.
+
+      Parameters: – The datatype declaration from which the sort is created. *)
+  val mk_datatype_sort : TermManager.tm -> DatatypeDecl.datatype_decl -> sort
+
+  (** Create a predicate sort.
+
+      This is equivalent to calling mkFunctionSort() with the Boolean sort as
+      the codomain. Parameters: - The list of sorts of the predicate. *)
+  val mk_predicate_sort : TermManager.tm -> sort array -> sort
+
+  (** Create a record sort.
+
+      Parameters: - The list of fields of the record. *)
+  val mk_record_sort : TermManager.tm -> (string * sort) array -> sort
+
+  (** Create a set sort.
+
+      Parameters: - The sort of the set elements. *)
+  val mk_set_sort : TermManager.tm -> sort -> sort
+
+  (** Create a bag sort.
+
+      Parameters: - The sort of the bag elements. *)
+  val mk_bag_sort : TermManager.tm -> sort -> sort
+
+  (** Create an abstract sort. An abstract sort represents a sort for a given
+      kind whose parameters and arguments are unspecified.
+
+      The kind k must be the kind of a sort that can be abstracted, i.e., a sort
+      that has indices or argument sorts. For example, ARRAY_SORT and
+      BITVECTOR_SORT can be passed as the kind k to this function, while
+      INTEGER_SORT and STRING_SORT cannot.
+
+      Parameters: - The kind of the abstract sort. *)
+  val mk_abstract_sort : TermManager.tm -> SortKind.t -> sort
+
+  (** Create an uninterpreted sort constructor sort.
+
+      An uninterpreted sort constructor is an uninterpreted sort with arity > 0.
+
+      Parameters: - The arity of the sort (must be > 0).
+      - The symbol of the sort. *)
+  val mk_uninterpreted_sort_constructor_sort :
+    TermManager.tm -> int -> ?symbol:string -> unit -> sort
+
+  (** Create a tuple sort.
+
+      Parameters: - The sorts of the elements of the tuple. *)
+  val mk_tuple_sort : TermManager.tm -> sort array -> sort
+
+  (** Create a nullable sort.
+
+      Parameters: - The sort of the element of the nullable. *)
+  val mk_nullable_sort : TermManager.tm -> sort -> sort
+
+  (** Determine if this is the null sort.*)
+  val is_null : sort -> bool
+
+  (** Determine if this is the boolean sort (SMT-LIB: Bool). *)
+  val is_bool : sort -> bool
+
+  (** Determine if this is the integer sort (SMT-LIB: Int). *)
+  val is_int : sort -> bool
+
+  (** Determine if this is the real sort (SMT-LIB: Real). *)
+  val is_real : sort -> bool
+
+  (** Determine if this is the string sort (SMT-LIB: String). *)
+  val is_string : sort -> bool
+
+  (** Determine if this is the regular expression sort (SMT-LIB: RegLan). *)
+  val is_regexp : sort -> bool
+
+  (** Determine if this is the rounding mode sort (SMT-LIB: RoundingMode). *)
+  val is_rm : sort -> bool
+
+  (** Determine if this is a bit-vector sort (SMT-LIB: _ BitVec i). *)
+  val is_bv : sort -> bool
+
+  (** Determine if this is a floating-point sort (SMT-LIB: _ FloatingPoint eb
+      sb). *)
+  val is_fp : sort -> bool
+
+  (** Determine if this is a datatype sort. *)
+  val is_datatype : sort -> bool
+
+  (** Determine if this is a datatype constructor sort. *)
+  val is_datatype_constructor : sort -> bool
+
+  (** Determine if this is a datatype selector sort. *)
+  val is_datatype_selector : sort -> bool
+
+  (** Determine if this is a datatype tester sort. *)
+  val is_datatype_tester : sort -> bool
+
+  (** Determine if this is a function sort. *)
+  val is_fun : sort -> bool
+
+  (** Determine if this is a predicate sort.
+
+      A predicate sort is a function sort that maps to the Boolean sort. All
+      predicate sorts are also function sorts. *)
+  val is_pred : sort -> bool
+
+  (** Determine if this is a tuple sort. *)
+  val is_tuple : sort -> bool
+
+  (** Determine if this is a nullable sort. *)
+  val is_nullable : sort -> bool
+
+  (** Determine if this is a record sort. *)
+  val is_record : sort -> bool
+
   (** Determine if this is an array sort. *)
   val is_array : sort -> bool
 
@@ -93,10 +236,117 @@ module Sort : sig
       Parameters: - The domain sorts of the function.
       - The codomain sort of the function. *)
   val mk_function_sort : TermManager.tm -> sort array -> sort -> sort
+
+  (** Determine if this is a finite field sort. *)
+  val is_finite_field : sort -> bool
+
+  (** Determine if this is a Set sort. *)
+  val is_set : sort -> bool
+
+  (** Determine if this is a Bag sort. *)
+  val is_bag : sort -> bool
+
+  (** Determine if this is a Sequence sort. *)
+  val is_seq : sort -> bool
+
+  (** Determine if this is an abstract sort. *)
+  val is_abstract : sort -> bool
+
+  (** Determine if this is an uninterpreted sort. *)
+  val is_uninterpreted : sort -> bool
+
+  (** Determine if this is an uninterpreted sort constructor.
+
+      An uninterpreted sort constructor has arity > 0 and can be instantiated to
+      construct uninterpreted sorts with given sort parameters.*)
+  val is_uninterpreted_sort_constructor : sort -> bool
+
+  (** Determine if this is an instantiated (parametric datatype or uninterpreted
+      sort constructor) sort.
+
+      An instantiated sort is a sort that has been constructed from
+      instantiating a sort with sort arguments. *)
+  val is_instantiated : sort -> bool
+
+  (** Get the associated uninterpreted sort constructor of an instantiated
+      uninterpreted sort. *)
+  val get_uninterpreted_sort_constructor : sort -> sort
+
+  (** Instantiate a parameterized datatype sort or uninterpreted sort
+      constructor sort. *)
+  val instantiate : sort -> sort array -> sort
+
+  (** Get the sorts used to instantiate the sort parameters of a parametric sort
+      (parametric datatype or uninterpreted sort constructor sort) *)
+  val get_instantiated_parameters : sort -> sort array
+
+  (** Substitution of Sorts.
+
+      Note that this replacement is applied during a pre-order traversal and only once to the sort. It is not run until fix point.
+      For example, (Array A B).substitute({A, C}, {(Array C D), (Array A B)})
+      will return (Array (Array C D) B). *)
+  val substitute : sort -> sort -> sort -> sort
+
+  (** Simultaneous substitution of Sorts.
+
+      Note that this replacement is applied during a pre-order traversal and
+      only once to the sort. It is not run until fix point. In the case that
+      sorts contains duplicates, the replacement earliest in the vector takes
+      priority. *)
+  val substitute_many : sort -> sort array -> sort array -> sort
+end
+
+and DatatypeDecl : sig
+  type datatype_decl
+
+  val mk :
+       ?params:Sort.sort array
+    -> ?isCoDatatype:bool
+    -> TermManager.tm
+    -> string
+    -> datatype_decl
+
+  val equal : datatype_decl -> datatype_decl -> bool
+
+  val add_constructor :
+    datatype_decl -> DatatypeConstructorDecl.datatype_constructor_decl -> unit
+
+  val get_num_constructors : datatype_decl -> int
+
+  val is_parametric : datatype_decl -> bool
+
+  val is_resolved : datatype_decl -> bool
+
+  val is_null : datatype_decl -> bool
+
+  val to_string : datatype_decl -> string
+
+  val get_name : datatype_decl -> string
+end
+
+and DatatypeConstructorDecl : sig
+  type datatype_constructor_decl
+
+  val mk : TermManager.tm -> string -> datatype_constructor_decl
+
+  val equal : datatype_constructor_decl -> datatype_constructor_decl -> bool
+
+  val add_selector : datatype_constructor_decl -> string -> Sort.sort -> unit
+
+  val add_selector_self : datatype_constructor_decl -> string -> unit
+
+  val add_selector_unresolved :
+    datatype_constructor_decl -> string -> string -> unit
+
+  val is_null : datatype_constructor_decl -> bool
+
+  val to_string : datatype_constructor_decl -> string
 end
 
 module Op : sig
   type op
+
+  type term
 
   type t = op
 
@@ -131,7 +381,7 @@ module Op : sig
   (** Determine if the operator is indexed. *)
   val is_indexed : op -> bool
 
-  (* val get_index : op -> int -> Term.term *)
+  val get_index : op -> int -> term
 
   (** Get the kind of the operator. *)
   val kind : op -> Kind.t
@@ -144,7 +394,7 @@ module Op : sig
 end
 
 module Term : sig
-  type term
+  type term = Op.term
 
   type t = term
 
@@ -358,6 +608,12 @@ module Term : sig
       - Number of bits in the significand *)
   val mk_fp_neg_zero : TermManager.tm -> int -> int -> term
 
+  (** Create a skolem.
+
+      Parameters: - The skolem identifier.
+      - The indices of the skolem. *)
+  val mk_skolem : TermManager.tm -> SkolemId.t -> term array -> term
+
   (** Determine if the term is an [int] value. *)
   val is_int : term -> bool
 
@@ -440,6 +696,43 @@ module Term : sig
   (** Get the representation of a floating-point value as a tuple of its
       exponent width, significand width and a bit-vector value term. *)
   val get_fp : term -> int * int * term
+
+  val get_num_children : term -> int
+
+  val get_child : term -> int -> term
+
+  (** Get the number of indices for a skolem id.
+
+      Parameters: - The skolem id. *)
+  val get_num_indices_for_skolem_id : TermManager.tm -> SkolemId.t -> int
+
+  val substitute : term -> term -> term -> term
+
+  val substitute_many : term -> term array -> term array -> term
+
+  val has_op : term -> bool
+
+  val get_op : term -> Op.op
+
+  val has_symbol : term -> bool
+
+  val get_symbol : term -> string
+
+  val is_null : term -> bool
+
+  val not_term : term -> term
+
+  val and_term : term -> term -> term
+
+  val or_term : term -> term -> term
+
+  val xor_term : term -> term -> term
+
+  val eq_term : term -> term -> term
+
+  val imp_term : term -> term -> term
+
+  val ite_term : term -> term -> term -> term
 end
 
 module Result : sig
@@ -469,6 +762,10 @@ module Result : sig
 
   (** View the result as a plain OCaml variant. *)
   val view : result -> sat
+
+  val is_null : result -> bool
+
+  val get_unknown_explanation : result -> UnknownExplanation.t
 end
 
 module Grammar : sig
@@ -476,7 +773,17 @@ module Grammar : sig
 
   type t = grammar
 
+  val add_rule : grammar -> Term.term -> Term.term -> unit
+
   val add_rules : grammar -> Term.term -> Term.term array -> unit
+
+  val add_any_constant : grammar -> Term.term -> unit
+
+  val add_any_variable : grammar -> Term.term -> unit
+
+  val is_null : grammar -> bool
+
+  val to_string : grammar -> string
 end
 
 module SynthResult : sig
@@ -493,6 +800,178 @@ module SynthResult : sig
   val is_unknown : synthresult -> bool
 
   val to_string : synthresult -> string
+end
+
+module DatatypeSelector : sig
+  type datatype_selector
+
+  val equal : datatype_selector -> datatype_selector -> bool
+
+  val get_name : datatype_selector -> string
+
+  val get_term : datatype_selector -> Term.term
+
+  val get_updater_term : datatype_selector -> Term.term
+
+  val get_codomain_sort : datatype_selector -> Sort.sort
+
+  val is_null : datatype_selector -> bool
+
+  val to_string : datatype_selector -> string
+end
+
+module DatatypeConstructor : sig
+  type datatype_constructor
+
+  val equal : datatype_constructor -> datatype_constructor -> bool
+
+  val get_name : datatype_constructor -> string
+
+  val get_term : datatype_constructor -> Term.term
+
+  val get_instantiated_term : datatype_constructor -> Sort.sort -> Term.term
+
+  val get_tester_term : datatype_constructor -> Term.term
+
+  val get_num_selectors : datatype_constructor -> int
+
+  val get_selector_at :
+    datatype_constructor -> int -> DatatypeSelector.datatype_selector
+
+  val get_selector :
+    datatype_constructor -> string -> DatatypeSelector.datatype_selector
+
+  val is_null : datatype_constructor -> bool
+
+  val to_string : datatype_constructor -> string
+end
+
+module Datatype : sig
+  type datatype
+
+  val of_sort : Sort.sort -> datatype
+
+  val equal : datatype -> datatype -> bool
+
+  val get_constructor_at :
+    datatype -> int -> DatatypeConstructor.datatype_constructor
+
+  val get_constructor :
+    datatype -> string -> DatatypeConstructor.datatype_constructor
+
+  val get_selector : datatype -> string -> DatatypeSelector.datatype_selector
+
+  val get_name : datatype -> string
+
+  val get_num_constructors : datatype -> int
+
+  val get_parameters : datatype -> Sort.sort array
+
+  val is_parametric : datatype -> bool
+
+  val is_codatatype : datatype -> bool
+
+  val is_tuple : datatype -> bool
+
+  val is_record : datatype -> bool
+
+  val is_finite : datatype -> bool
+
+  val is_well_founded : datatype -> bool
+
+  val is_null : datatype -> bool
+
+  val to_string : datatype -> string
+end
+
+module Proof : sig
+  type proof
+
+  val equal : proof -> proof -> bool
+
+  val is_null : proof -> bool
+
+  val get_result : proof -> Term.term
+
+  val get_children : proof -> proof array
+
+  val get_arguments : proof -> Term.term array
+end
+
+module OptionInfo : sig
+  type option_info
+
+  val to_string : option_info -> string
+
+  val name : option_info -> string
+
+  val aliases : option_info -> string array
+
+  val no_supports : option_info -> string array
+
+  val set_by_user : option_info -> bool
+
+  val category : option_info -> OptionCategory.t
+
+  val is_bool : option_info -> bool
+
+  val is_string : option_info -> bool
+
+  val is_int : option_info -> bool
+
+  val is_uint : option_info -> bool
+
+  val is_double : option_info -> bool
+
+  val is_mode : option_info -> bool
+
+  val bool_value : option_info -> bool
+
+  val string_value : option_info -> string
+
+  val int_value : option_info -> int64
+
+  val uint_value : option_info -> int64
+
+  val double_value : option_info -> float
+end
+
+module Stat : sig
+  type stat
+
+  val to_string : stat -> string
+
+  val is_internal : stat -> bool
+
+  val is_default : stat -> bool
+
+  val is_int : stat -> bool
+
+  val get_int : stat -> int64
+
+  val is_double : stat -> bool
+
+  val get_double : stat -> float
+
+  val is_string : stat -> bool
+
+  val get_string : stat -> string
+
+  val is_histogram : stat -> bool
+
+  val get_histogram : stat -> (string * int64) array
+end
+
+module Statistics : sig
+  type statistics
+
+  val of_term_manager : TermManager.tm -> statistics
+
+  val to_string : statistics -> string
+
+  val get : statistics -> string -> Stat.stat
+
+  val entries : statistics -> (string * Stat.stat) array
 end
 
 module Solver : sig
@@ -519,8 +998,14 @@ module Solver : sig
       Parameters: - The set of formulas to assume *)
   val check_sat_assuming : solver -> Term.term array -> Result.result
 
+  val set_info : solver -> string -> string -> unit
+
   (** Set the logic of the solver. *)
   val set_logic : solver -> string -> unit
+
+  val is_logic_set : solver -> bool
+
+  val get_logic : solver -> string
 
   (** Set an option of the solver.
 
@@ -564,6 +1049,33 @@ module Solver : sig
   (** Get the unsatisfiable core. *)
   val get_unsat_core : solver -> Term.term array
 
+  val get_assertions : solver -> Term.term array
+
+  val get_info : solver -> string -> string
+
+  val get_option : solver -> string -> string
+
+  val get_option_names : solver -> string array
+
+  val get_option_info : solver -> string -> OptionInfo.option_info
+
+  val get_unsat_assumptions : solver -> Term.term array
+
+  val get_unsat_core_lemmas : solver -> Term.term array
+
+  val get_difficulty : solver -> (Term.term * Term.term) array
+
+  val get_timeout_core : solver -> Result.result * Term.term array
+
+  val get_timeout_core_assuming :
+    solver -> Term.term array -> Result.result * Term.term array
+
+  val get_proof : ?component:ProofComponent.t -> solver -> Proof.proof array
+
+  val proof_to_string : ?format:ProofFormat.t -> solver -> Proof.proof -> string
+
+  val get_learned_literals : ?kind:LearnedLitType.t -> solver -> Term.term array
+
   (** Get the model.
 
       Parameters: - The list of uninterpreted sorts that should be printed in
@@ -579,6 +1091,14 @@ module Solver : sig
   val declare_fun :
     solver -> string -> Sort.sort array -> Sort.sort -> Term.term
 
+  val declare_sort : ?fresh:bool -> solver -> string -> int -> Sort.sort
+
+  val declare_datatype :
+       solver
+    -> string
+    -> DatatypeConstructorDecl.datatype_constructor_decl array
+    -> Sort.sort
+
   (** Define n-ary function.
 
       Parameters: - The name of the function
@@ -587,6 +1107,59 @@ module Solver : sig
       - The function body *)
   val define_fun :
     solver -> string -> Term.term array -> Sort.sort -> Term.term -> Term.term
+
+  val define_fun_rec :
+       ?global:bool
+    -> solver
+    -> string
+    -> Term.term array
+    -> Sort.sort
+    -> Term.term
+    -> Term.term
+
+  val define_fun_rec_term :
+       ?global:bool
+    -> solver
+    -> Term.term
+    -> Term.term array
+    -> Term.term
+    -> Term.term
+
+  val define_funs_rec :
+       ?global:bool
+    -> solver
+    -> Term.term array
+    -> Term.term array array
+    -> Term.term array
+    -> unit
+
+  val get_quantifier_elimination : solver -> Term.term -> Term.term
+
+  val get_quantifier_elimination_disjunct : solver -> Term.term -> Term.term
+
+  val declare_sep_heap : solver -> Sort.sort -> Sort.sort -> unit
+
+  val get_value_sep_heap : solver -> Term.term
+
+  val get_value_sep_nil : solver -> Term.term
+
+  val declare_pool :
+    solver -> string -> Sort.sort -> Term.term array -> Term.term
+
+  val block_model : ?mode:BlockModelsMode.t -> solver -> unit
+
+  val block_model_values : solver -> Term.term array -> unit
+
+  val get_instantiations : solver -> string
+
+  val get_interpolant :
+    ?grammar:Grammar.grammar -> solver -> Term.term -> Term.term
+
+  val get_interpolant_next : solver -> Term.term
+
+  val get_abduct : ?grammar:Grammar.grammar -> solver -> Term.term -> Term.term
+
+  val get_abduct_next : solver -> Term.term
 
   val mk_grammar :
     solver -> Term.term array -> Term.term array -> Grammar.grammar
@@ -604,11 +1177,25 @@ module Solver : sig
 
   val add_sygus_constraint : solver -> Term.term -> unit
 
+  val get_sygus_constraints : solver -> Term.term array
+
   val add_sygus_assume : solver -> Term.term -> unit
 
+  val get_sygus_assumptions : solver -> Term.term array
+
+  val add_sygus_inv_constraint :
+    solver -> Term.term -> Term.term -> Term.term -> Term.term -> unit
+
   val check_synth : solver -> SynthResult.synthresult
+
+  val check_synth_next : solver -> SynthResult.synthresult
 
   val get_synth_solution : solver -> Term.term -> Term.term
 
   val get_synth_solutions : solver -> Term.term array -> Term.term array
+
+  val find_synth :
+    ?grammar:Grammar.grammar -> solver -> FindSynthTarget.t -> Term.term
+
+  val get_statistics : solver -> Statistics.statistics
 end
