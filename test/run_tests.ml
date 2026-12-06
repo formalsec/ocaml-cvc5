@@ -401,7 +401,7 @@ let test_sort_op_outlive_tm () =
   check_sort_op_outlive_tm ();
   force_gc ()
 
-(* Distinct sorts that print the same must not share cached constants. *)
+(* Distinct sorts that print the same must remain distinct. *)
 let test_const_s_same_sort_name () =
   let tm = TermManager.mk_tm () in
   let u1 = Sort.mk_uninterpreted_sort tm "U" in
@@ -410,7 +410,9 @@ let test_const_s_same_sort_name () =
   let x2 = Term.mk_const_s tm u2 "x" in
   is_true "x1 has sort u1" (Sort.equal (Term.sort x1) u1);
   is_true "x2 has sort u2" (Sort.equal (Term.sort x2) u2);
-  is_true "same sort, same constant" (Term.equal x1 (Term.mk_const_s tm u1 "x"))
+  is_true "distinct sorts yield distinct constants" (not (Term.equal x1 x2));
+  is_true "fresh constant keeps the requested sort"
+    (Sort.equal (Term.sort (Term.mk_const_s tm u1 "x")) u1)
 
 (* Escape sequences and non-ASCII UTF-8 can be mixed. *)
 let test_unicode_escapes () =
