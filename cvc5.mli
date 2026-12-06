@@ -97,8 +97,7 @@ module rec Sort : sig
   (** Create an unresolved datatype sort.
 
       This is for creating yet unresolved sort placeholders for mutually
-      recursive parametric datatypes.
-      Parameters: - The symbol of the sort
+      recursive parametric datatypes. Parameters: - The symbol of the sort
       - The number of sort parameters of the sort *)
   val mk_unresolved_datatype_sort : TermManager.t -> string -> int -> t
 
@@ -302,16 +301,11 @@ and DatatypeDecl : sig
   type t = datatype_decl
 
   val mk :
-       ?params:Sort.t array
-    -> ?isCoDatatype:bool
-    -> TermManager.t
-    -> string
-    -> t
+    ?params:Sort.t array -> ?isCoDatatype:bool -> TermManager.t -> string -> t
 
   val equal : t -> t -> bool
 
-  val add_constructor :
-    t -> DatatypeConstructorDecl.t -> unit
+  val add_constructor : t -> DatatypeConstructorDecl.t -> unit
 
   val get_num_constructors : t -> int
 
@@ -339,8 +333,7 @@ and DatatypeConstructorDecl : sig
 
   val add_selector_self : t -> string -> unit
 
-  val add_selector_unresolved :
-    t -> string -> string -> unit
+  val add_selector_unresolved : t -> string -> string -> unit
 
   val is_null : t -> bool
 
@@ -843,11 +836,9 @@ module DatatypeConstructor : sig
 
   val get_num_selectors : t -> int
 
-  val get_selector_at :
-    t -> int -> DatatypeSelector.t
+  val get_selector_at : t -> int -> DatatypeSelector.t
 
-  val get_selector :
-    t -> string -> DatatypeSelector.t
+  val get_selector : t -> string -> DatatypeSelector.t
 
   val is_null : t -> bool
 
@@ -863,11 +854,9 @@ module Datatype : sig
 
   val equal : t -> t -> bool
 
-  val get_constructor_at :
-    t -> int -> DatatypeConstructor.t
+  val get_constructor_at : t -> int -> DatatypeConstructor.t
 
-  val get_constructor :
-    t -> string -> DatatypeConstructor.t
+  val get_constructor : t -> string -> DatatypeConstructor.t
 
   val get_selector : t -> string -> DatatypeSelector.t
 
@@ -1085,8 +1074,7 @@ module Solver : sig
 
   val get_timeout_core : t -> Result.t * Term.t array
 
-  val get_timeout_core_assuming :
-    t -> Term.t array -> Result.t * Term.t array
+  val get_timeout_core_assuming : t -> Term.t array -> Result.t * Term.t array
 
   val get_proof : ?component:ProofComponent.t -> t -> Proof.t array
 
@@ -1106,16 +1094,12 @@ module Solver : sig
       Parameters: - The name of the function
       - The sorts of the parameters of this function
       - the sort of the return value of this function *)
-  val declare_fun :
-    t -> string -> Sort.t array -> Sort.t -> Term.t
+  val declare_fun : t -> string -> Sort.t array -> Sort.t -> Term.t
 
   val declare_sort : ?fresh:bool -> t -> string -> int -> Sort.t
 
   val declare_datatype :
-       t
-    -> string
-    -> DatatypeConstructorDecl.t array
-    -> Sort.t
+    t -> string -> DatatypeConstructorDecl.t array -> Sort.t
 
   (** Define n-ary function.
 
@@ -1123,25 +1107,13 @@ module Solver : sig
       - The parameters of this function
       - The sort of the return value of this function
       - The function body *)
-  val define_fun :
-    t -> string -> Term.t array -> Sort.t -> Term.t -> Term.t
+  val define_fun : t -> string -> Term.t array -> Sort.t -> Term.t -> Term.t
 
   val define_fun_rec :
-       ?global:bool
-    -> t
-    -> string
-    -> Term.t array
-    -> Sort.t
-    -> Term.t
-    -> Term.t
+    ?global:bool -> t -> string -> Term.t array -> Sort.t -> Term.t -> Term.t
 
   val define_fun_rec_term :
-       ?global:bool
-    -> t
-    -> Term.t
-    -> Term.t array
-    -> Term.t
-    -> Term.t
+    ?global:bool -> t -> Term.t -> Term.t array -> Term.t -> Term.t
 
   val define_funs_rec :
        ?global:bool
@@ -1161,8 +1133,7 @@ module Solver : sig
 
   val get_value_sep_nil : t -> Term.t
 
-  val declare_pool :
-    t -> string -> Sort.t -> Term.t array -> Term.t
+  val declare_pool : t -> string -> Sort.t -> Term.t array -> Term.t
 
   val block_model : ?mode:BlockModelsMode.t -> t -> unit
 
@@ -1170,8 +1141,7 @@ module Solver : sig
 
   val get_instantiations : t -> string
 
-  val get_interpolant :
-    ?grammar:Grammar.t -> t -> Term.t -> Term.t
+  val get_interpolant : ?grammar:Grammar.t -> t -> Term.t -> Term.t
 
   val get_interpolant_next : t -> Term.t
 
@@ -1179,8 +1149,7 @@ module Solver : sig
 
   val get_abduct_next : t -> Term.t
 
-  val mk_grammar :
-    t -> Term.t array -> Term.t array -> Grammar.t
+  val mk_grammar : t -> Term.t array -> Term.t array -> Grammar.t
 
   val synth_fun :
        t
@@ -1212,8 +1181,7 @@ module Solver : sig
 
   val get_synth_solutions : t -> Term.t array -> Term.t array
 
-  val find_synth :
-    ?grammar:Grammar.t -> t -> FindSynthTarget.t -> Term.t
+  val find_synth : ?grammar:Grammar.t -> t -> FindSynthTarget.t -> Term.t
 
   val get_statistics : t -> Statistics.t
 end
