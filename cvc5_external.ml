@@ -301,19 +301,24 @@ external mk_predicate_sort : term_manager -> sort array -> sort
 external mk_record_sort : term_manager -> (string * sort) array -> sort
   = "ocaml_cvc5_stub_mk_record_sort"
 
-external mk_set_sort : term_manager -> sort -> sort = "ocaml_cvc5_stub_mk_set_sort"
+external mk_set_sort : term_manager -> sort -> sort
+  = "ocaml_cvc5_stub_mk_set_sort"
 
-external mk_bag_sort : term_manager -> sort -> sort = "ocaml_cvc5_stub_mk_bag_sort"
+external mk_bag_sort : term_manager -> sort -> sort
+  = "ocaml_cvc5_stub_mk_bag_sort"
 
 external mk_abstract_sort : term_manager -> int -> sort
   = "ocaml_cvc5_stub_mk_abstract_sort"
 
-external mk_uninterpreted_sort_constructor_sort : term_manager -> int -> string option -> sort
+external mk_uninterpreted_sort_constructor_sort :
+  term_manager -> int -> string option -> sort
   = "ocaml_cvc5_stub_mk_uninterpreted_sort_constructor_sort"
 
-external mk_tuple_sort : term_manager -> sort array -> sort = "ocaml_cvc5_stub_mk_tuple_sort"
+external mk_tuple_sort : term_manager -> sort array -> sort
+  = "ocaml_cvc5_stub_mk_tuple_sort"
 
-external mk_nullable_sort : term_manager -> sort -> sort = "ocaml_cvc5_stub_mk_nullable_sort"
+external mk_nullable_sort : term_manager -> sort -> sort
+  = "ocaml_cvc5_stub_mk_nullable_sort"
 
 external tm_mk_datatype_constructor_decl :
   term_manager -> string -> datatype_constructor_decl
@@ -745,7 +750,8 @@ external datatype_decl_to_string : datatype_decl -> string
 external datatype_decl_get_name : datatype_decl -> string
   = "ocaml_cvc5_stub_datatype_decl_get_name"
 
-external datatype_selector_equal : datatype_selector -> datatype_selector -> bool
+external datatype_selector_equal :
+  datatype_selector -> datatype_selector -> bool
   = "ocaml_cvc5_stub_datatype_selector_equal"
 
 external datatype_selector_get_name : datatype_selector -> string
