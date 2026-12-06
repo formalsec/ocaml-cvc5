@@ -515,6 +515,8 @@ let test_api_option_info () =
     (String.length (OptionInfo.to_string oi) > 0);
   is_true "option info is bool" (OptionInfo.is_bool oi);
   ignore (OptionInfo.bool_value oi);
+  raises_error "unknown option" (fun () ->
+    Solver.get_option_info solver "not-an-option" );
   force_gc ()
 
 let test_api_statistics () =

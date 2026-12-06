@@ -17,6 +17,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -404,9 +405,6 @@ static value make_synth_result(const cvc5::SynthResult& r)
   return alloc_payload<SynthResult>(&synthresult_operations, r);
 }
 
-extern "C"
-{
-
 /*============================================================================
  *                Datatype / Proof / Options / Stats payloads
  ============================================================================*/
@@ -422,16 +420,19 @@ typedef cvc5::DatatypeSelector DatatypeSelector;
 typedef cvc5::DatatypeConstructor DatatypeConstructor;
 typedef cvc5::Datatype Datatype;
 typedef cvc5::Proof Proof;
-
-/* [cvc5::OptionInfo] has a move-assignment operator but no move constructor,
-   so it cannot be constructed in place from a returned value.  Keep it in a
-   default-constructed payload and move-assign into it. */
-struct OptionInfoHandle {
-  cvc5::OptionInfo info;
-};
-
+typedef cvc5::OptionInfo OptionInfo;
 typedef cvc5::Stat Stat;
 typedef cvc5::Statistics Statistics;
+
+/* [cvc5::OptionInfo] contains std::string members and has no move
+   constructor.  It must not live inside the custom block: GC compaction
+   relocates custom-block payloads, which would corrupt the small-string
+   buffers of those strings.  Keep it on the C++ heap and store a pointer. */
+struct OptionInfoHandle {
+  OptionInfoHandle() : info(nullptr) {}
+  ~OptionInfoHandle() { delete info; }
+  cvc5::OptionInfo* info;
+};
 
 #define DatatypeConstructorDecl_val(v) \
   ((DatatypeConstructorDecl*)Data_custom_val(v))
@@ -440,8 +441,7 @@ typedef cvc5::Statistics Statistics;
 #define DatatypeConstructor_val(v) ((DatatypeConstructor*)Data_custom_val(v))
 #define Datatype_val(v) ((Datatype*)Data_custom_val(v))
 #define Proof_val(v) ((Proof*)Data_custom_val(v))
-#define OptionInfo_val(v) \
-  (&((OptionInfoHandle*)Data_custom_val(v))->info)
+#define OptionInfo_val(v) (((OptionInfoHandle*)Data_custom_val(v))->info)
 #define Stat_val(v) ((Stat*)Data_custom_val(v))
 #define Statistics_val(v) ((Statistics*)Data_custom_val(v))
 
@@ -501,10 +501,26 @@ static value make_proof(const cvc5::Proof& x)
   return alloc_payload<Proof>(&proof_operations, x);
 }
 
-static value make_option_info(cvc5::OptionInfo&& x)
+/* C++17 guaranteed copy elision lets us construct [OptionInfo] directly from
+   the prvalue returned by [getOptionInfo], without a move/copy constructor.
+   The object lives on the C++ heap so that GC compaction only moves the
+   pointer, never the strings inside [OptionInfo]. */
+template <typename Make>
+static value make_option_info(Make&& make)
 {
   value v = alloc_payload<OptionInfoHandle>(&option_info_operations);
-  reinterpret_cast<OptionInfoHandle*>(Data_custom_val(v))->info = std::move(x);
+  OptionInfoHandle* handle =
+    reinterpret_cast<OptionInfoHandle*>(Data_custom_val(v));
+  void* storage = ::operator new(sizeof(cvc5::OptionInfo));
+  try
+  {
+    handle->info = new (storage) cvc5::OptionInfo(make());
+  }
+  catch (...)
+  {
+    ::operator delete(storage);
+    throw;
+  }
   return v;
 }
 
@@ -517,6 +533,9 @@ static value make_statistics(const cvc5::Statistics& x)
 {
   return alloc_payload<Statistics>(&statistics_operations, x);
 }
+
+extern "C"
+{
 
 /*============================================================================
  *                              Stubs
@@ -2712,7 +2731,9 @@ CAMLprim value ocaml_cvc5_stub_get_option_info(value slv, value opt){
   CAMLparam2(slv, opt);
   CAMLlocal1(custom);
   CVC5_TRY_CATCH_BEGIN;
-  custom = make_option_info(Solver_val(slv)->getOptionInfo(String_val(opt)));
+  custom = make_option_info([&] {
+    return Solver_val(slv)->getOptionInfo(String_val(opt));
+  });
   CAMLreturn(custom);
   CVC5_TRY_CATCH_END;
 }
