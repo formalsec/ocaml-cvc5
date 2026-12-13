@@ -28,6 +28,8 @@ jobs:
         run: |
             rm -rf "/tmp/$RELEASE_NAME"
             cp -r "$PWD" "/tmp/$RELEASE_NAME"
+            # Never ship VCS metadata (including submodule .git files).
+            find "/tmp/$RELEASE_NAME" -name .git -prune -exec rm -rf {} +
             mv "/tmp/$RELEASE_NAME" .
             tar -czvf "$RELEASE_FILE" "$RELEASE_NAME"
 
