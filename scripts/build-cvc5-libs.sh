@@ -26,7 +26,19 @@ set -euo pipefail
 say() { printf 'cvc5: %s\n' "$*" >&2; }
 die() { printf 'cvc5: error: %s\n' "$*" >&2; exit 1; }
 
-CXX="${CXX:-g++}"
+# Everything must be built with the same C++ standard library as the OCaml
+# stubs. On the BSDs OCaml and CMake use the system compiler (Clang with
+# libc++), while `g++` is a GCC port with libstdc++: mixing them makes cvc5's
+# CaDiCaL version probe fail to link. Use the system compiler there, and make
+# CaDiCaL's configure and CMake pick the same one.
+case "$(uname -s)" in
+FreeBSD | OpenBSD | NetBSD | DragonFly)
+  export CC="${CC:-cc}" CXX="${CXX:-c++}"
+  ;;
+*)
+  CXX="${CXX:-g++}"
+  ;;
+esac
 build_root="$(pwd -P)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ocaml-cvc5.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -224,6 +236,16 @@ build_vendor() {
   local cmake_type="${CMAKE_BUILD_TYPE:-Release}"
   local gmp_prefix=""
   gmp_prefix="$(pkg-config --variable=prefix gmp 2>/dev/null || true)"
+  # Ports and packages on the BSDs install gmp under /usr/local, which the
+  # system compiler does not search: pass its location explicitly.
+  if [ -z "$gmp_prefix" ] && [ -f /usr/local/include/gmp.h ]; then
+    gmp_prefix=/usr/local
+  fi
+  local gmp_flags=(-lgmp)
+  case "$gmp_prefix" in
+  "" | /usr) ;;
+  *) gmp_flags=(-L"$gmp_prefix/lib" -lgmp) ;;
+  esac
 
   # cvc5 looks for <cadical/cadical.hpp> and <poly/poly.h>, but the vendored
   # sources keep those headers under different directory names. Provide a
@@ -282,8 +304,8 @@ build_vendor() {
   empty_dll dllmpfr_impl.so
 
   printf '(-I%s/vendor/cvc5/include)\n' "$build_root" >cvc5_cxx_flags.sexp
-  printf '(-lgmp)\n' >cvc5_c_library_flags.sexp
-  build_dlls -lgmp
+  printf '(%s)\n' "${gmp_flags[*]}" >cvc5_c_library_flags.sexp
+  build_dlls "${gmp_flags[@]}"
 }
 
 # --------------------------------------------------------------------------
